@@ -1,0 +1,85 @@
+# Tesroid シグナリング Worker
+
+車載ブラウザと自宅の Tesroid を WebRTC で直接（直結できなければ Cloudflare Realtime TURN 経由で）つなぐための、待ち合わせ専用の Cloudflare Worker。映像は通さない。要件は [仕様書 11](../docs/specs/11-webrtc-signaling.md)、用語と境界は [docs/domain/signaling.md](../docs/domain/signaling.md)、全体計画は [Plan 009](../docs/plans/009-workers-webrtc-signaling.md)。
+
+## 構成
+
+| パス | 内容 |
+| :--- | :--- |
+| `src/index.ts` | 入口。`/ws` の認証とレート制限を行い、認証済みだけを待ち合わせ部屋へ渡す |
+| `src/room.ts` | 待ち合わせ部屋（Durable Object、SQLite、WebSocket Hibernation API） |
+| `src/room-state.ts` | 部屋の席の純粋遷移関数 `transitionRoom` |
+| `src/turn.ts` | Cloudflare Realtime TURN の認証情報の発行・失効 |
+| `public/index.html` | 開通確認ページ（Static Assets） |
+| `../shared/src/signaling/` | メッセージ型・定数・検証（自宅側・車側と共有する唯一の正典） |
+
+## 前提
+
+ホストに Node や `cf` を入れない。すべて `compose.yaml` のコンテナで実行する（`signaling/` で実行）。
+
+```bash
+export UID GID=$(id -g)
+docker compose run --rm tool npm ci
+```
+
+## 試験
+
+```bash
+docker compose run --rm tool npm run typecheck
+docker compose run --rm tool npm test          # 仕様 11 AC-02〜AC-17（workerd 上）
+```
+
+AC-01・AC-18 は、静的ページの配信と 2 つのブラウザが必要なので、`cf dev` に対して E2E で確かめる。
+
+```bash
+umask 077
+cat > .dev.vars <<VARS
+PAIRING_TOKEN=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=')
+HOME_SECRET=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=')
+TURN_KEY_ID=local-dev-unset
+TURN_KEY_API_TOKEN=local-dev-unset
+TURN_API_BASE=http://127.0.0.1:9/turn
+VARS
+docker compose up -d dev                       # http://127.0.0.1:8797（SIGNAL_DEV_PORT で変更可）
+# Playwright（ホストネットワーク）で e2e/signaling.e2e.mjs を実行する。
+# SIGNAL_BASE_URL、E2E_PAIRING_TOKEN、E2E_HOME_SECRET を環境変数で渡す。
+docker compose down
+```
+
+ローカルでは TURN を使わない（`TURN_API_BASE` を使われていないポートに向け、外部へ通信しない）。
+
+## デプロイ
+
+1. Worker 名を決める。URL は `https://<Worker 名>.<アカウントのサブドメイン>.workers.dev` になり、改名すると新しい Worker として作り直しになる。推奨は `tesroid-<英小文字と数字のランダム 6 文字>`。`.env` に置く。
+
+   ```bash
+   echo "TESROID_WORKER_NAME=tesroid-$(head -c 64 /dev/urandom | tr -dc 'a-z0-9' | head -c 6)" >> .env
+   set -a; . ./.env; set +a
+   ```
+
+2. ログインする。表示されるリンクを、別の端末のブラウザで開いて承認する。
+
+   ```bash
+   docker compose run --rm tool npx cf auth login --no-browser
+   ```
+
+3. シークレットを用意する（権限 600、git 管理外）。`TURN_KEY_*` は、ダッシュボードの Realtime → TURN Server で作ったキー（API Token は `k1` で始まる）。
+
+   ```bash
+   umask 077
+   cat > .secrets.env <<VARS
+   PAIRING_TOKEN=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=')
+   HOME_SECRET=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=')
+   TURN_KEY_ID=<Turn Token ID>
+   TURN_KEY_API_TOKEN=<API Token>
+   VARS
+   ```
+
+4. デプロイする。
+
+   ```bash
+   docker compose run --rm tool npx cf deploy --dry-run
+   docker compose run --rm tool npx cf deploy --secrets-file .secrets.env
+   ```
+
+車載ブラウザ用のペアリング URL の提示と、自宅側（Tesroid サーバー）の接続は、Plan 009 の Phase 2〜4 で扱う。

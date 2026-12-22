@@ -1,0 +1,28 @@
+# Development, test and deploy tooling for the signaling Worker. Nothing is installed on the host.
+# Usage (from signaling/):
+#   docker compose run --rm tool npm ci
+#   docker compose run --rm tool npm run typecheck
+#   docker compose run --rm tool npm test
+#   docker compose up dev            # http://127.0.0.1:${SIGNAL_DEV_PORT:-8797}
+#   docker compose run --rm tool npx cf auth login --no-browser
+#   docker compose run --rm tool npx cf deploy
+x-tool: &tool
+  build: ./docker
+  image: local/tesroid-signaling-tool:node24
+  user: "${UID:-1000}:${GID:-1000}"
+  working_dir: /repo/signaling
+  network_mode: host
+  environment:
+    HOME: /repo/signaling/.home
+    npm_config_cache: /repo/signaling/.npm
+    TESROID_WORKER_NAME: ${TESROID_WORKER_NAME:-}
+  volumes:
+    - ..:/repo
+
+services:
+  tool:
+    <<: *tool
+    profiles: [tool]
+  dev:
+    <<: *tool
+    command: ["npx", "cf", "dev", "--", "--port", "${SIGNAL_DEV_PORT:-8797}", "--host", "127.0.0.1"]

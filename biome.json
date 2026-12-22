@@ -18,7 +18,11 @@
       "test/**/*.ts",
       "vitest.config.ts",
       "scripts/**/*.mjs",
-      "scripts/**/*.js"
+      "scripts/**/*.js",
+      "signaling/src/**/*.ts",
+      "signaling/test/**/*.ts",
+      "signaling/*.config.ts",
+      "signaling/e2e/**/*.mjs"
     ]
   },
   "formatter": {

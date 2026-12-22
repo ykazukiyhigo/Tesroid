@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tesroid Signaling Check</title>
+<style>
+  :root { --bg:#111; --fg:#eee; --muted:#999; --ok:#3c3; --ng:#e44; --card:#1c1c1c; --line:#333; --accent:#4a8cff; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:18px/1.5 system-ui, sans-serif; }
+  main { max-width:900px; margin:0 auto; padding:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  .row { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin:8px 0; }
+  button { font-size:20px; padding:12px 20px; border-radius:10px; border:2px solid var(--line); background:#222; color:var(--fg); }
+  button.on { border-color:var(--accent); background:#1e3355; }
+  #connect { background:var(--accent); border-color:var(--accent); font-weight:bold; }
+  input { font-size:20px; padding:10px; border-radius:10px; border:2px solid var(--line); background:#222; color:var(--fg); flex:1; min-width:12em; }
+  .ok { color:var(--ok); font-weight:bold; } .ng { color:var(--ng); font-weight:bold; }
+  #log { font:14px/1.4 ui-monospace, monospace; white-space:pre-wrap; max-height:40vh; overflow:auto; color:#bbb; }
+</style>
+</head>
+<body>
+<main>
+  <h1>シグナリング開通確認</h1>
+  <div class="card">
+    <div class="row">
+      <button id="role-car" class="on" data-role="car">車役</button>
+      <button id="role-home" data-role="home">自宅役</button>
+    </div>
+    <div class="row"><input id="secret" type="password" autocomplete="off" placeholder="ペアリングトークン（車役）／自宅鍵（自宅役）"></div>
+    <div class="row"><button id="connect">接続</button></div>
+  </div>
+  <div class="card">
+    <div>シグナリング: <span id="ws-state">未接続</span></div>
+    <div>相手: <span id="peer-state">-</span></div>
+    <div>TURN: <span id="turn-state">-</span></div>
+    <div>DataChannel: <span id="dc-state">-</span></div>
+    <div>経路: <span id="pair">-</span></div>
+    <div>受信: <span id="received">-</span></div>
+  </div>
+  <div class="card"><div id="log"></div></div>
+</main>
+<script>
+"use strict";
+const SUBPROTOCOL = "tesroid-signal.v1";
+const STUN = [{ urls: "stun:stun.cloudflare.com:3478" }];
+const $ = (s) => document.querySelector(s);
+let role = "car";
+let ws = null;
+let pc = null;
+let iceServers = STUN;
+let turnReady = null;
+let pendingCandidates = [];
+
+function log(msg) {
+  const el = $("#log");
+  el.textContent += `[${new Date().toISOString().slice(11, 19)}] ${msg}\n`;
+  el.scrollTop = el.scrollHeight;
+}
+function setText(id, text, cls) {
+  const el = $(id);
+  el.textContent = text;
+  el.className = cls || "";
+}
+
+document.querySelectorAll("[data-role]").forEach((b) => b.addEventListener("click", () => {
+  role = b.dataset.role;
+  document.querySelectorAll("[data-role]").forEach((x) => x.classList.toggle("on", x === b));
+}));
+
+function base64url(bytes) {
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function credentialProtocol(secret) {
+  if (role === "car") return `car.${secret}`;
+  const ts = Math.floor(Date.now() / 1000);
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(`home:${ts}`)));
+  return `home.${ts}.${base64url(mac)}`;
+}
+
+function sendSignal(data) {
+  ws.send(JSON.stringify({ type: "signal", data }));
+}
+
+async function showPair() {
+  const stats = await pc.getStats();
+  let pair = null;
+  stats.forEach((s) => { if (s.type === "transport" && s.selectedCandidatePairId) pair = stats.get(s.selectedCandidatePairId); });
+  if (!pair) return;
+  const local = stats.get(pair.localCandidateId) || {};
+  const remote = stats.get(pair.remoteCandidateId) || {};
+  setText("#pair", `${local.candidateType}${local.relayProtocol ? "/" + local.relayProtocol : ""} ↔ ${remote.candidateType}`);
+}
+
+function wireChannel(dc) {
+  dc.onopen = () => {
+    setText("#dc-state", "open", "ok");
+    dc.send(`hello from ${role}`);
+    showPair();
+  };
+  dc.onmessage = (e) => setText("#received", String(e.data), "ok");
+  dc.onclose = () => setText("#dc-state", "closed", "ng");
+}
+
+function newPeerConnection() {
+  if (pc) pc.close();
+  pc = new RTCPeerConnection({ iceServers });
+  pendingCandidates = [];
+  pc.onicecandidate = (e) => { if (e.candidate) sendSignal({ candidate: e.candidate.toJSON() }); };
+  pc.onconnectionstatechange = () => log(`PeerConnection: ${pc.connectionState}`);
+  pc.ondatachannel = (e) => wireChannel(e.channel);
+  return pc;
+}
+
+async function startOffer() {
+  await turnReady;
+  newPeerConnection();
+  wireChannel(pc.createDataChannel("ctl"));
+  await pc.setLocalDescription(await pc.createOffer());
+  sendSignal({ sdp: pc.localDescription.toJSON() });
+  log("offer sent");
+}
+
+async function onSignal(data) {
+  if (data.sdp && data.sdp.type === "offer") {
+    await turnReady;
+    newPeerConnection();
+    await pc.setRemoteDescription(data.sdp);
+    await pc.setLocalDescription(await pc.createAnswer());
+    sendSignal({ sdp: pc.localDescription.toJSON() });
+    log("answer sent");
+  } else if (data.sdp && data.sdp.type === "answer" && pc) {
+    await pc.setRemoteDescription(data.sdp);
+    log("answer received");
+  } else if (data.candidate) {
+    if (!pc || !pc.remoteDescription) { pendingCandidates.push(data.candidate); return; }
+    await pc.addIceCandidate(data.candidate).catch((e) => log(`addIceCandidate: ${e.message}`));
+  }
+  if (pc && pc.remoteDescription && pendingCandidates.length) {
+    const queued = pendingCandidates;
+    pendingCandidates = [];
+    for (const c of queued) await pc.addIceCandidate(c).catch((e) => log(`addIceCandidate: ${e.message}`));
+  }
+}
+
+$("#connect").addEventListener("click", async () => {
+  const secret = $("#secret").value.trim();
+  if (!secret) { setText("#ws-state", "秘密情報を入力してください", "ng"); return; }
+  if (ws) ws.close();
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  ws = new WebSocket(`${proto}://${location.host}/ws`, [SUBPROTOCOL, await credentialProtocol(secret)]);
+  let resolveTurn;
+  turnReady = new Promise((r) => { resolveTurn = r; });
+  ws.onopen = () => setText("#ws-state", `接続（${role}）`, "ok");
+  ws.onclose = (e) => setText("#ws-state", `切断 ${e.code}`, "ng");
+  ws.onmessage = async (e) => {
+    if (e.data === "pong") return;
+    const m = JSON.parse(e.data);
+    log(`← ${m.type}${m.type === "peer" ? " " + m.state : ""}`);
+    if (m.type === "welcome") {
+      setText("#peer-state", m.peer === "present" ? "在席" : "不在");
+      ws.send(JSON.stringify({ type: "turn-request" }));
+      if (role === "car" && m.peer === "present") startOffer();
+    } else if (m.type === "turn") {
+      iceServers = m.iceServers;
+      setText("#turn-state", `取得（〜${new Date(m.expiresAt * 1000).toLocaleTimeString()}）`, "ok");
+      resolveTurn();
+    } else if (m.type === "turn-unavailable") {
+      iceServers = STUN;
+      setText("#turn-state", "なし（STUNのみ）", "ng");
+      resolveTurn();
+    } else if (m.type === "peer") {
+      setText("#peer-state", m.state === "joined" ? "在席" : "不在");
+      if (role === "car" && m.state === "joined") startOffer();
+    } else if (m.type === "signal") {
+      await onSignal(m.data);
+    }
+  };
+  setInterval(() => { if (ws.readyState === WebSocket.OPEN) ws.send("ping"); }, 10000);
+});
+</script>
+</body>
+</html>
