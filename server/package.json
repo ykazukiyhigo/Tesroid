@@ -9,6 +9,7 @@
     "@tesroid/shared": "*",
     "bcryptjs": "^3.0.3",
     "fastify": "^5.12.8",
+    "node-datachannel": "0.33.7",
     "ws": "^8.23.0"
   },
   "devDependencies": {

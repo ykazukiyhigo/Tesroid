@@ -2,7 +2,7 @@ import { bindings, defineConfig, exports } from "cf/config";
 import {
   SIGNAL_AUTH_ATTEMPTS_PER_MINUTE,
   SIGNAL_STALE_PEER_MS,
-} from "../shared/src/signaling/index.ts";
+} from "../shared/src/signaling/constants.ts";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
 declare const process: { env: Record<string, string | undefined> };

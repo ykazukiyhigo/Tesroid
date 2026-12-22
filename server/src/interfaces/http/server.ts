@@ -4,6 +4,7 @@ import { type AppContainer, createAppContainer } from "../../app/index.js";
 import { AuthDomainError } from "../../domains/auth/errors.js";
 import { SettingsDomainError } from "../../domains/settings/errors.js";
 import { ProcessEnvReader, type ServerEnvConfig } from "../../infra/index.js";
+import { startWebRtcGateway, takeWebRtcConfig } from "../webrtc/index.js";
 import { registerWebSocketGateway } from "../ws/ws-gateway.js";
 import { registerAuthAndSettingsRoutes } from "./routes-auth-settings.js";
 import { registerObservabilityRoutes } from "./routes-observability.js";
@@ -56,6 +57,7 @@ export async function startServer(env?: ServerEnvConfig): Promise<{
   readonly app: FastifyInstance;
   readonly container: AppContainer;
 }> {
+  const webRtcConfig = takeWebRtcConfig();
   const config = env ?? new ProcessEnvReader().read();
   const container = createAppContainer(config);
 
@@ -67,12 +69,14 @@ export async function startServer(env?: ServerEnvConfig): Promise<{
   }
 
   const app = createHttpServer(container);
+  let webRtcGateway: { dispose(): void } | null = null;
   let disposed = false;
   const disposeOnce = async () => {
     if (disposed) {
       return;
     }
     disposed = true;
+    webRtcGateway?.dispose();
     await container.dispose();
   };
 
@@ -103,6 +107,10 @@ export async function startServer(env?: ServerEnvConfig): Promise<{
     process.removeListener("SIGTERM", onSignal);
     await disposeOnce();
     throw error;
+  }
+
+  if (webRtcConfig !== null) {
+    webRtcGateway = startWebRtcGateway(app, container, webRtcConfig);
   }
 
   return { app, container };

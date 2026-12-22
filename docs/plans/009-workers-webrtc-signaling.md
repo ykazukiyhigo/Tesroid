@@ -21,7 +21,7 @@ Cloudflare Tunnel の Public Hostname 経由で映像を流す現行構成は、
 | Phase | ブランチ | 主な内容 | 完了ゲート |
 | :--- | :--- | :--- | :--- |
 | **Phase 1** | `feat/webrtc-signaling` | 仕様書 11、`shared/src/signaling/`、シグナリング Worker（Durable Object + Static Assets）、開通確認ページ | 仕様 11 の AC-01〜AC-18、`npm run check` / `npm test` / `npm run build`、`cf deploy --dry-run` |
-| Phase 2 | `feat/webrtc-transport` | 自宅側 WebRTC ピア（スタック選定）と、サーバーの転送経路の抽象化（WebSocket / DataChannel を設定で切替、既定は WebSocket） | 仕様 03 の既存 AC 全 PASS、LAN 内 PC で同等動作 |
+| Phase 2 | `feat/webrtc-signaling`（Phase 1 から継続） | 仕様書 12。自宅側 WebRTC ピア（node-datachannel）、DataChannel 上の WebSocket・REST の運搬、クライアントの経路選択（URL フラグメント） | 仕様 12 の AC-01〜AC-16、既存テスト全 PASS、LAN 内 PC で同等動作（AC-12） |
 | Phase 3 | `feat/webrtc-client` | 車載クライアントの WebRTC 経路、ICE restart と再接続、`CATCHUP` との整合、経路種別の表示 | 回線断・TURN 強制での継続視聴 |
 | Phase 4 | `feat/webrtc-installer` | `cf` CLI 連携のインストーラ（ログイン、Worker 名の決定と固定、デプロイ、シークレット、TURN キー、ペアリング URL 提示）と後始末手順 | クリーン環境から導入でき、再実行で URL が変わらない |
 | Phase 5 | — | 実車走行検証（トンネル・弱電界を含む）と既定経路の切替判断 | 現行 Tunnel 経路と比べて劣化がない |
@@ -38,10 +38,26 @@ Cloudflare Tunnel の Public Hostname 経由で映像を流す現行構成は、
 4. 開発・試験は Docker で行う（ホストに Node や `cf` を入れない）。手順は `signaling/README.md` に残す。
 5. 依頼者のアカウントへの初回デプロイと、PC 2 台（または 2 ブラウザ）での開通確認。
 
-## 4. リスクと対処
+## 4. Phase 2 の決定と作業
+
+依頼者の決定（2026-12-22）:
+
+- 自宅側の WebRTC 実装は node-datachannel（libdatachannel）。同一ホストのループバックで、2 Mbps 送信時の CPU 使用率は 2.6%（werift は 4.9%）、上限スループットは 1,378 Mbps（werift は 174 Mbps）。Pion は別プロセスとプロセス間通信が要るため候補から外した。
+- 映像を含む全チャネルを、まず信頼性あり・順序保証にする（仕様 03 の再送前提の設計をそのまま使う）。再送なし化は Phase 5 の実車走行の結果で判断する。
+
+作業:
+
+1. 仕様書 12（`docs/specs/12-webrtc-transport.md`）。
+2. `shared/src/signaling/`: DataChannel のフレーミング（16 KiB 断片、クローズ通知）、RPC の要求・応答、車と自宅の間の SDP / ICE 候補の型。
+3. `server/src/interfaces/webrtc/`: 自宅ピア（シグナリング Worker への接続、PeerConnection、TURN）、`tesroid-media:<n>` を `SessionTransportPort` として coordinator に渡すアダプタ、`tesroid-rpc` を Fastify の `inject` に渡すハンドラ。配信ドメインは変更しない。
+4. `client/src/transport/webrtc/`: `RtcSession`、DataChannel 上の `WebSocketLike` と `FetchLike`。`main.ts` で URL フラグメントに `signal` と `pair` があるときだけ使う。
+5. `e2e/webrtc/`: フォーク版 Tesroid を別ポートで起動し、PC ブラウザから WebRTC 経路だけで初期設定・ログイン・視聴・タップができることを確かめる（AC-12）。
+
+## 5. リスクと対処
 
 | リスク | 対処 |
 | :--- | :--- |
 | `cf` CLI は 1.0 GA 直後で、ドキュメントに未記載の挙動がある | 使い捨ての spike で `cf dev`・`cf build`・`cf deploy --dry-run` を先に確かめ、確かめた挙動だけを README に書く |
+| `inject` の接続元が既定で `127.0.0.1` になり、ループバック限定の省略（メトリクス・テレメトリ）が車からトークンなしで通る | 接続元を `192.0.2.1` に固定し、転送するヘッダーを絞る（仕様 12 AC-13） |
 | workers.dev の URL を総当たりで探される | 推奨名はランダム付き。認証は Worker 入口で完結し、認証前は部屋に触れない。失敗はレート制限。TURN は認証済みにしか発行しない |
 | Realtime の利用許可の文言は「video call functionality」 | Phase 0 レポートに原文と評価を記録済み（TURN FAQ は遠隔操作用途を認めている） |

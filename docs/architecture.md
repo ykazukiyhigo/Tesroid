@@ -61,15 +61,16 @@ Tesroid/
 │       │   ├── power/               # 単一ライフサイクル状態機械・排他タイマー・ドメイン間Port定義
 │       │   └── observability/       # 360件メトリクス集計・オプトインJSONLテレメトリ(10MiB/15世代)
 │       ├── app/                     # DI コンテナ配線 & ストリーム世代/イベント調停 (Coordinator)
-│       └── interfaces/              # HTTP REST ルート・認証ミドルウェア・WS ゲートウェイ (/ws)
+│       └── interfaces/              # HTTP REST ルート・認証ミドルウェア・WS ゲートウェイ (/ws)・WebRTC ゲートウェイ (webrtc/: 自宅ピア・DataChannel 上の WS/REST 運搬、仕様 12)
 └── client/                          # [Workspace] フロントエンド (ステートレス・タッチ専用)
     └── src/
-        ├── transport/               # WS 自動再接続・排他的接続状態機械(ws-client-state)・バイナリ送受信・REST API クライアント
+        ├── transport/               # WS 自動再接続・排他的接続状態機械(ws-client-state)・バイナリ送受信・REST API クライアント・WebRTC 経路(webrtc/: DataChannel 上の WebSocketLike / FetchLike、仕様 12)
         ├── media/                   # playback-controller(facade+スライス)・streamEpochゲート・pre-decode圧縮蓄積・LIVE/CATCHUP描画スロット・マスタークロック(sync-clock+jitter-stall-estimator)・映像/音声デコーダ状態機械(video-decoder-state/audio-decoder-state)・音声 lifecycle 状態機械(audio-player-state+scheduler+pcm-queue)
         ├── input/                   # 上端20pxガード・スロップ/デバウンス・余白除外座標変換
         ├── observability/           # 10秒差分メトリクス計測・オプトインJSONLバッチ送信
         ├── state/                   # 単方向データフロー AppStore (app-state-types/app-reducer/hud-formatters + スライス、sessionStorage は token/role のみ)
         └── ui/                      # セットアップ・PIN・状態画面・常設HUD(hud-bar-layout/hud-telemetry-cluster)・3タブ設定・省電力/確認モーダル
+signaling/                           # [独立デプロイ] Cloudflare Worker（待ち合わせ・認証・TURN 認証情報、仕様 11）。npm ワークスペース外
 ```
 
 ### 1.3 レイヤー設計と依存方向
@@ -124,7 +125,7 @@ flowchart LR
 | **`server/domains/*`** | 同一ドメイン内部, 自身の Port インターフェース, `infra` の最小契約 (`Clock` 等), `shared` | **他ドメインの具象クラス直接参照**, `server/interfaces` (Fastify/WS 型), `server/app` |
 | **`server/app`** | `domains/*`, `infra/*`, `shared/*` | `server/interfaces` のリクエスト/レスポンス詳細 |
 | **`server/interfaces`** | `app`, ドメイン公開契約/DTO, `shared/*` | `domains` 内部のプライベート状態、`infra` への直接書き込み |
-| **`client/transport`** | ブラウザ通信 API (`fetch`, `WebSocket`), `shared/*` | `client/ui`, `client/media`, `localStorage` |
+| **`client/transport`** | ブラウザ通信 API (`fetch`, `WebSocket`, `RTCPeerConnection`), `shared/*` | `client/ui`, `client/media`, `localStorage` |
 | **`client/media`, `input`, `observability`** | WebCodecs / Canvas / WebAudio / DOM Pointer, `transport` Port, `shared/*` | `client/ui` の DOM コンポーネント, `localStorage`, `<video>` |
 | **`client/state`** | `transport`, `media`/`input`/`observability` 制御面, `shared/*`, `sessionStorage` | `localStorage`, 生の HTML テンプレート構築 |
 | **`client/ui`** | `state`, `shared/settings` (表示メタデータ), DOM API | `transport` 生ソケット、`media` キュー/デコーダ内部、`window.prompt`/`confirm`、`<video>` |

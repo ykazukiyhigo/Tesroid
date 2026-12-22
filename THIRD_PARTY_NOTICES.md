@@ -49,6 +49,11 @@ Direct runtime and development dependencies specified in root `package.json`, `s
 | `vitest` | MIT |
 | `@biomejs/biome` | MIT / Apache-2.0 |
 | `typescript` | Apache-2.0 |
+| `node-datachannel` | MPL-2.0 (bundles libdatachannel, MPL-2.0; libjuice, MPL-2.0; usrsctp, BSD-3-Clause) |
+
+`node-datachannel` is used unmodified. Its source code is available at <https://github.com/murat-dogan/node-datachannel>, and libdatachannel's at <https://github.com/paullouisageneau/libdatachannel>.
+
+The signaling Worker (`signaling/`) is a separate deployable with its own `package.json`. Its development dependencies (`cf`, `@cloudflare/vite-plugin`, `@cloudflare/vitest-plugin`, `vite-plus`) are MIT or Apache-2.0 licensed and are not shipped in the container image.
 
 ---
 

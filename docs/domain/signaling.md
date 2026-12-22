@@ -59,8 +59,8 @@
 
 | 相手コンテキスト | 方向 | 契約 | architecture.md §2.3 対応行 |
 | :--- | :--- | :--- | :--- |
-| ストリーミング配信（サーバー） | シグナリング ← 自宅ピア | `shared/src/signaling/` のメッセージ（Plan 009 Phase 2 で接続） | 追加予定 |
-| クライアント再生エンジン | シグナリング ← 車載ピア | 同上（Plan 009 Phase 3 で接続） | 追加予定 |
+| サーバー `interfaces/webrtc`（自宅ピア） | シグナリング ← 自宅ピア | `shared/src/signaling/` のメッセージと `PeerSignal`（仕様 12 §2.2） | `interfaces` 層のアダプタ（ドメイン間 Port ではない） |
+| クライアント `transport/webrtc`（車載ピア） | シグナリング ← 車載ピア | 同上 | 同上 |
 | Cloudflare Realtime TURN | シグナリング → 外部 API | `generate-ice-servers` / `revoke` HTTP API | 外部 I/O 境界（Port Fake で試験） |
 
 ## 7. 未決事項

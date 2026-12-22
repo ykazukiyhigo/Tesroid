@@ -4,7 +4,15 @@ import { TouchInputProcessor, ViewportResizeReporter } from "./input/index.js";
 import { type CanvasElementLike, PlaybackController } from "./media/index.js";
 import { ClientMetricsCollector, ClientTelemetryReporter } from "./observability/index.js";
 import { AppStore, BrowserTabSessionStorage } from "./state/index.js";
-import { FetchRestApiClient, ReconnectingWsClient } from "./transport/index.js";
+import {
+  createBrowserClock,
+  createDataChannelFetch,
+  DataChannelWebSocket,
+  FetchRestApiClient,
+  parseRemoteTransportParams,
+  ReconnectingWsClient,
+  RtcSession,
+} from "./transport/index.js";
 import {
   AppModalsView,
   HudBarView,
@@ -29,8 +37,21 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
   const overlayRoot = root.querySelector("#overlay-root") as HTMLElement | null;
   const modalRoot = root.querySelector("#modal-root") as HTMLElement | null;
 
-  const rest = new FetchRestApiClient();
-  const transport = new ReconnectingWsClient();
+  // Spec 12 §2.7: the WebRTC path is used only when the URL fragment carries both parameters.
+  const remote = parseRemoteTransportParams(globalThis.location?.hash ?? "");
+  const rtc = remote === null ? null : new RtcSession(remote);
+  rtc?.connect();
+  const rest = new FetchRestApiClient(
+    "",
+    rtc === null
+      ? undefined
+      : { fetchImpl: createDataChannelFetch(rtc.sendRpc, createBrowserClock()) },
+  );
+  const transport = new ReconnectingWsClient(
+    rtc === null
+      ? undefined
+      : { createSocket: () => new DataChannelWebSocket(rtc.openMediaChannel()) },
+  );
   const sessionStorage = new BrowserTabSessionStorage();
   const metrics = new ClientMetricsCollector({ transport });
   const telemetry = new ClientTelemetryReporter({ transport });
@@ -264,6 +285,7 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
       playback.dispose();
       telemetry.dispose();
       store.dispose();
+      rtc?.dispose();
     },
   };
 }

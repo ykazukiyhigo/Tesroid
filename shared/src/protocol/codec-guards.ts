@@ -25,7 +25,8 @@ function isConstructor<T>(value: unknown): value is T {
 }
 
 function getTextEncoder(): TextEncoderLike {
-  const ctor: unknown = Object.getOwnPropertyDescriptor(globalThis, "TextEncoder")?.value;
+  // Workers expose TextEncoder as an accessor, so read it through the property, not its descriptor.
+  const ctor: unknown = Reflect.get(globalThis, "TextEncoder");
   if (!isConstructor<TextEncoderCtor>(ctor)) {
     throw new ProtocolError("INVALID_CONTROL_JSON", "TextEncoder is unavailable");
   }
@@ -33,7 +34,7 @@ function getTextEncoder(): TextEncoderLike {
 }
 
 function getTextDecoder(): TextDecoderLike {
-  const ctor: unknown = Object.getOwnPropertyDescriptor(globalThis, "TextDecoder")?.value;
+  const ctor: unknown = Reflect.get(globalThis, "TextDecoder");
   if (!isConstructor<TextDecoderCtor>(ctor)) {
     throw new ProtocolError("INVALID_CONTROL_JSON", "TextDecoder is unavailable");
   }

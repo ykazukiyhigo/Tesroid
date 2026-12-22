@@ -1,0 +1,11 @@
+{
+  "name": "tesroid-webrtc-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "e2e": "node run-e2e.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "^1.52.0"
+  }
+}

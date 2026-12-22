@@ -1,0 +1,286 @@
+import {
+  DATACHANNEL_MEDIA_LABEL_PREFIX,
+  DATACHANNEL_RPC_LABEL,
+  type PeerSignal,
+  parsePeerSignal,
+  type SignalIceServer,
+  type SignalServerMessage,
+} from "@tesroid/shared";
+import {
+  attachMediaChannel,
+  attachRpcChannel,
+  type RpcHandler,
+  type ServerDataChannel,
+  type WsSessionSink,
+} from "./channels.js";
+
+export interface ServerIceServer {
+  readonly hostname: string;
+  readonly port: number;
+  readonly username?: string;
+  readonly password?: string;
+  readonly relayType?: "TurnUdp" | "TurnTcp" | "TurnTls";
+}
+
+export interface ServerPeerConnection {
+  onLocalDescription(cb: (sdp: string, type: string) => void): void;
+  onLocalCandidate(cb: (candidate: string, mid: string) => void): void;
+  onStateChange(cb: (state: string) => void): void;
+  onDataChannel(cb: (channel: ServerDataChannel & { getLabel(): string }) => void): void;
+  setRemoteDescription(sdp: string, type: "offer"): void;
+  addRemoteCandidate(candidate: string, mid: string): void;
+  close(): void;
+}
+
+export type PeerConnectionFactory = (
+  iceServers: readonly (string | ServerIceServer)[],
+) => ServerPeerConnection;
+
+export interface SignalingLink {
+  send(message: object): void;
+  ping(): void;
+  close(): void;
+}
+
+export interface SignalingLinkHandlers {
+  onOpen(): void;
+  onMessage(message: SignalServerMessage): void;
+  onClose(): void;
+}
+
+export type SignalingConnector = (handlers: SignalingLinkHandlers) => SignalingLink;
+
+export interface HomePeerTimers {
+  setTimeout(cb: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+  setInterval(cb: () => void, ms: number): unknown;
+  clearInterval(handle: unknown): void;
+}
+
+export interface HomePeerDeps {
+  readonly connect: SignalingConnector;
+  readonly createPeerConnection: PeerConnectionFactory;
+  readonly sink: WsSessionSink;
+  readonly rpc: RpcHandler;
+  readonly log: (phase: string, fields?: Readonly<Record<string, string | number>>) => void;
+  readonly timers?: HomePeerTimers;
+}
+
+const STUN_ONLY: readonly string[] = ["stun:stun.cloudflare.com:3478"];
+const RECONNECT_MIN_MS = 1_000;
+const RECONNECT_MAX_MS = 30_000;
+const KEEPALIVE_MS = 10_000;
+
+const defaultTimers: HomePeerTimers = {
+  setTimeout: (cb, ms) => setTimeout(cb, ms),
+  clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+  setInterval: (cb, ms) => setInterval(cb, ms),
+  clearInterval: (h) => clearInterval(h as ReturnType<typeof setInterval>),
+};
+
+// Spec: docs/specs/12-webrtc-transport.md#2.2
+export function toServerIceServers(
+  servers: readonly SignalIceServer[],
+): (string | ServerIceServer)[] {
+  const out: (string | ServerIceServer)[] = [];
+  for (const server of servers) {
+    for (const url of [server.urls].flat()) {
+      const stun = /^stun:([^:?]+):(\d+)$/.exec(url);
+      if (stun) {
+        out.push(url);
+        continue;
+      }
+      // libjuice relays over UDP only; the in-car side carries the TCP/TLS fallbacks.
+      const turn = /^turn:([^:?]+):(\d+)\?transport=udp$/.exec(url);
+      if (turn?.[1] && turn[2] && server.username && server.credential) {
+        out.push({
+          hostname: turn[1],
+          port: Number(turn[2]),
+          username: server.username,
+          password: server.credential,
+          relayType: "TurnUdp",
+        });
+      }
+    }
+  }
+  return out;
+}
+
+// Spec: docs/specs/12-webrtc-transport.md#2.2
+export class HomePeer {
+  private readonly timers: HomePeerTimers;
+  private link: SignalingLink | null = null;
+  private iceServers: readonly (string | ServerIceServer)[] = STUN_ONLY;
+  private peer: {
+    pc: ServerPeerConnection;
+    closeMedia: Set<() => void>;
+    remoteSet: boolean;
+  } | null = null;
+  private pendingCandidates: { candidate: string; mid: string }[] = [];
+  private reconnectDelayMs = RECONNECT_MIN_MS;
+  private reconnectTimer: unknown = null;
+  private keepalive: unknown = null;
+  private mediaSeq = 0;
+  private disposed = false;
+
+  constructor(private readonly deps: HomePeerDeps) {
+    this.timers = deps.timers ?? defaultTimers;
+  }
+
+  start(): void {
+    this.openLink();
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    if (this.reconnectTimer !== null) this.timers.clearTimeout(this.reconnectTimer);
+    this.stopKeepalive();
+    this.closePeer();
+    this.link?.close();
+    this.link = null;
+  }
+
+  private openLink(): void {
+    if (this.disposed) return;
+    this.link = this.deps.connect({
+      onOpen: () => {
+        this.reconnectDelayMs = RECONNECT_MIN_MS;
+        this.startKeepalive();
+        this.deps.log("signal_open");
+      },
+      onMessage: (message) => this.onSignalMessage(message),
+      onClose: () => {
+        this.stopKeepalive();
+        this.link = null;
+        this.scheduleReconnect();
+      },
+    });
+  }
+
+  private scheduleReconnect(): void {
+    if (this.disposed) return;
+    const delay = this.reconnectDelayMs;
+    this.reconnectDelayMs = Math.min(this.reconnectDelayMs * 2, RECONNECT_MAX_MS);
+    this.deps.log("signal_reconnect", { delayMs: delay });
+    this.reconnectTimer = this.timers.setTimeout(() => {
+      this.reconnectTimer = null;
+      this.openLink();
+    }, delay);
+  }
+
+  private startKeepalive(): void {
+    this.stopKeepalive();
+    this.keepalive = this.timers.setInterval(() => this.link?.ping(), KEEPALIVE_MS);
+  }
+
+  private stopKeepalive(): void {
+    if (this.keepalive !== null) this.timers.clearInterval(this.keepalive);
+    this.keepalive = null;
+  }
+
+  private onSignalMessage(message: SignalServerMessage): void {
+    switch (message.type) {
+      case "welcome":
+        this.link?.send({ type: "turn-request" });
+        return;
+      case "turn":
+        this.iceServers = toServerIceServers(message.iceServers);
+        return;
+      case "turn-unavailable":
+        this.iceServers = STUN_ONLY;
+        return;
+      case "peer":
+        if (message.state === "left") this.closePeer();
+        return;
+      case "signal": {
+        const signal = parsePeerSignal(message.data);
+        if (signal) this.onPeerSignal(signal);
+        return;
+      }
+      case "peer-absent":
+        return;
+    }
+  }
+
+  private onPeerSignal(signal: PeerSignal): void {
+    if ("sdp" in signal) {
+      if (signal.sdp.type === "offer") this.acceptOffer(signal.sdp.sdp);
+      return;
+    }
+    const { candidate, sdpMid } = signal.candidate;
+    const entry = { candidate, mid: sdpMid ?? "0" };
+    if (this.peer?.remoteSet) this.addCandidate(entry);
+    else this.pendingCandidates.push(entry);
+  }
+
+  private acceptOffer(sdp: string): void {
+    this.closePeer();
+    const pc = this.deps.createPeerConnection(this.iceServers);
+    const peer = { pc, closeMedia: new Set<() => void>(), remoteSet: false };
+    this.peer = peer;
+    pc.onLocalDescription((localSdp, type) => {
+      this.link?.send({ type: "signal", data: { sdp: { type, sdp: localSdp } } });
+    });
+    pc.onLocalCandidate((candidate, mid) => {
+      this.link?.send({
+        type: "signal",
+        data: { candidate: { candidate, sdpMid: mid, sdpMLineIndex: null } },
+      });
+    });
+    pc.onStateChange((state) => {
+      this.deps.log("peer_state", { state });
+      if ((state === "failed" || state === "closed") && this.peer === peer) this.closePeer();
+    });
+    pc.onDataChannel((channel) => this.attachChannel(peer, channel));
+    pc.setRemoteDescription(sdp, "offer");
+    peer.remoteSet = true;
+    const queued = this.pendingCandidates;
+    this.pendingCandidates = [];
+    for (const entry of queued) this.addCandidate(entry);
+  }
+
+  private attachChannel(
+    peer: NonNullable<HomePeer["peer"]>,
+    channel: ServerDataChannel & { getLabel(): string },
+  ): void {
+    const label = channel.getLabel();
+    const onError = (phase: string, error: unknown) =>
+      this.deps.log("channel_error", {
+        channelPhase: phase,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    if (label === DATACHANNEL_RPC_LABEL) {
+      attachRpcChannel(channel, this.deps.rpc, onError);
+      return;
+    }
+    if (label.startsWith(DATACHANNEL_MEDIA_LABEL_PREFIX)) {
+      this.mediaSeq += 1;
+      const finish = attachMediaChannel(`rtc-${this.mediaSeq}`, channel, this.deps.sink, onError);
+      peer.closeMedia.add(finish);
+      return;
+    }
+    channel.close();
+  }
+
+  private addCandidate(entry: { candidate: string; mid: string }): void {
+    try {
+      this.peer?.pc.addRemoteCandidate(entry.candidate, entry.mid);
+    } catch {
+      // Candidate strings carry IP addresses, which must not reach the logs.
+      this.deps.log("candidate_rejected");
+    }
+  }
+
+  private closePeer(): void {
+    const peer = this.peer;
+    if (peer === null) return;
+    this.peer = null;
+    this.pendingCandidates = [];
+    for (const finish of peer.closeMedia) finish();
+    try {
+      peer.pc.close();
+    } catch {
+      // the native connection may already be torn down
+    }
+  }
+}

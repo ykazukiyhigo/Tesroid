@@ -1,0 +1,45 @@
+# WebRTC transport E2E (spec 12 AC-12). Secrets come from the caller's environment, never from files in git.
+services:
+  touch:
+    image: node:22-slim
+    command: ["node", "/app/touch-server.mjs"]
+    volumes:
+      - "./touch-server.mjs:/app/touch-server.mjs:ro"
+    ports:
+      - "127.0.0.1:${E2E_TOUCH_PORT:-18091}:80"
+    networks:
+      e2e-net:
+        aliases:
+          - touch.test
+
+  tesroid:
+    image: tesroid-e2e:webrtc
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        INSTALL_CHROME: "true"
+    platform: linux/amd64
+    init: true
+    shm_size: "1g"
+    ports:
+      - "127.0.0.1:${E2E_TESROID_PORT:-18090}:8080"
+    volumes:
+      - "${E2E_DATA_DIR:?set E2E_DATA_DIR}:/data"
+    environment:
+      PORT: "8080"
+      DATA_DIR: "/data"
+      DISPLAY: ":99"
+      LOCALE: "ja-JP"
+      TZ: "Asia/Tokyo"
+      ENCODER_MODE: "software"
+      SIGNAL_URL: "${E2E_SIGNAL_URL:?set E2E_SIGNAL_URL}"
+      SIGNAL_HOME_SECRET: "${E2E_SIGNAL_HOME_SECRET:?set E2E_SIGNAL_HOME_SECRET}"
+    depends_on:
+      - touch
+    networks:
+      - e2e-net
+
+networks:
+  e2e-net:
+    driver: bridge
