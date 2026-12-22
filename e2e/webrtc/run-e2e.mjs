@@ -137,10 +137,17 @@ try {
     if (!isSignal || url.host === new URL(TESROID_URL).host) directCalls.push(`WS ${ws.url()}`);
   });
 
-  const params = new URLSearchParams({ pair: PAIRING_TOKEN });
-  if (SIGNAL_URL) params.set("signal", SIGNAL_URL);
-  if (RELAY) params.set("relay", "1");
-  await page.goto(`${CLIENT_BASE}/#${params.toString()}`, { waitUntil: "domcontentloaded" });
+  if (SIGNAL_URL) {
+    const params = new URLSearchParams({ pair: PAIRING_TOKEN, signal: SIGNAL_URL });
+    if (RELAY) params.set("relay", "1");
+    await page.goto(`${CLIENT_BASE}/#${params.toString()}`, { waitUntil: "domcontentloaded" });
+  } else {
+    // Served by the signaling Worker: register this browser once (spec 11 §2.6), then use the cookie.
+    await page.goto(`${CLIENT_BASE}/pair/#pair=${encodeURIComponent(PAIRING_TOKEN)}`);
+    await tap(page.locator('[data-testid="register-button"]'));
+    await page.waitForURL((url) => url.pathname === "/", { timeout: 20_000 });
+    if (RELAY) await page.goto(`${CLIENT_BASE}/#relay=1`, { waitUntil: "domcontentloaded" });
+  }
 
   await check("AC-12a", "初期設定と PIN ログイン（REST と WS を DataChannel で運ぶ）", async () => {
     await page.locator('[data-testid="setup-wizard"]').waitFor({ state: "visible", timeout: 60_000 });

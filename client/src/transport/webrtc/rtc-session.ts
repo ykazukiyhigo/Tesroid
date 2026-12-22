@@ -138,10 +138,10 @@ export class RtcSession {
 
   private openSignal(): void {
     if (this.disposed) return;
-    const ws = this.createWebSocket(this.params.signalUrl, [
-      SIGNAL_SUBPROTOCOL,
-      carCredentialProtocol(this.params.pairingToken),
-    ]);
+    const token = this.params.pairingToken;
+    const protocols =
+      token === null ? [SIGNAL_SUBPROTOCOL] : [SIGNAL_SUBPROTOCOL, carCredentialProtocol(token)];
+    const ws = this.createWebSocket(this.params.signalUrl, protocols);
     this.signal = ws;
     ws.onopen = () => {
       this.reconnectDelayMs = RECONNECT_MIN_MS;

@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tesroid 端末登録</title>
+<style>
+  :root { --bg:#000; --fg:#fff; --muted:#8e8e93; --card:#1a1a1a; --line:#2c2c2e; --accent:#3e6ae1; --ok:#34c759; --ng:#e82127; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:20px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:24px 16px; }
+  h1 { font-size:28px; margin:0 0 16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; margin-bottom:16px; }
+  .code { font:700 72px/1.1 ui-monospace, Menlo, monospace; letter-spacing:12px; text-align:center; margin:16px 0; }
+  .muted { color:var(--muted); font-size:18px; }
+  button { font-size:22px; min-height:56px; padding:12px 24px; border-radius:10px; border:1px solid var(--accent); background:var(--accent); color:#fff; width:100%; margin-top:12px; }
+  input { font:700 36px ui-monospace, Menlo, monospace; letter-spacing:8px; text-align:center; width:100%; padding:12px; border-radius:10px; border:1px solid var(--line); background:#111; color:var(--fg); }
+  .ok { color:var(--ok); } .ng { color:var(--ng); }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Tesroid 端末登録</h1>
+
+  <section id="car" class="card" hidden>
+    <div>この端末はまだ登録されていません。スマートフォンなどで登録用 URL を開き、次のコードを入力してください。</div>
+    <div id="car-code" class="code" data-testid="pair-code">------</div>
+    <div id="car-status" class="muted" data-testid="pair-status">承認を待っています…</div>
+    <button id="car-retry" hidden>コードを出し直す</button>
+  </section>
+
+  <section id="approver" class="card" hidden>
+    <div>車の画面に出ている 6 桁のコードを入力してください。</div>
+    <input id="approve-code" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" data-testid="approve-code">
+    <button id="approve" data-testid="approve-button">承認する</button>
+    <div id="approve-status" class="muted" data-testid="approve-status"></div>
+  </section>
+
+  <section id="self" class="card" hidden>
+    <div class="muted">この端末そのものを登録して、Tesroid を開くこともできます。</div>
+    <button id="register" data-testid="register-button">この端末を登録する</button>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const token = new URLSearchParams(location.hash.slice(1)).get("pair");
+
+function setText(id, text, cls) {
+  $(id).textContent = text;
+  $(id).className = cls ?? "muted";
+}
+
+async function startCar() {
+  $("car").hidden = false;
+  $("car-retry").hidden = true;
+  setText("car-status", "承認を待っています…");
+  const res = await fetch("/pair/api/start", { method: "POST" });
+  if (!res.ok) {
+    setText("car-status", "コードを出せませんでした。少し待ってから出し直してください。", "ng");
+    $("car-retry").hidden = false;
+    return;
+  }
+  const { id, code } = await res.json();
+  $("car-code").textContent = code;
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 2000));
+    const status = await fetch(`/pair/api/status?id=${id}`).then((r) => r.json()).catch(() => ({ state: "pending" }));
+    if (status.state === "approved") {
+      setText("car-status", "登録しました。開いています…", "ok");
+      location.replace("/");
+      return;
+    }
+    if (status.state !== "pending") {
+      $("car-code").textContent = "------";
+      setText("car-status", "コードの期限が切れました。", "ng");
+      $("car-retry").hidden = false;
+      return;
+    }
+  }
+}
+
+function showApprover() {
+  $("approver").hidden = false;
+  $("self").hidden = false;
+  const auth = { Authorization: `Bearer ${token}` };
+  $("approve").addEventListener("click", async () => {
+    const code = $("approve-code").value.trim();
+    if (!/^\d{6}$/.test(code)) return setText("approve-status", "6 桁の数字を入力してください。", "ng");
+    const res = await fetch("/pair/api/approve", {
+      method: "POST",
+      headers: { ...auth, "content-type": "application/json" },
+      body: JSON.stringify({ code }),
+    });
+    if (res.ok) setText("approve-status", "承認しました。車の画面が切り替わります。", "ok");
+    else if (res.status === 404) setText("approve-status", "コードが見つかりません（期限切れか入力違い）。", "ng");
+    else setText("approve-status", `承認できませんでした（${res.status}）。`, "ng");
+  });
+  $("register").addEventListener("click", async () => {
+    const res = await fetch("/pair/api/register", { method: "POST", headers: auth });
+    if (res.ok) location.replace("/");
+    else setText("approve-status", `登録できませんでした（${res.status}）。`, "ng");
+  });
+}
+
+$("car-retry").addEventListener("click", () => void startCar());
+if (token) showApprover();
+else void startCar();
+</script>
+</body>
+</html>

@@ -38,8 +38,12 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
   const modalRoot = root.querySelector("#modal-root") as HTMLElement | null;
 
   // Spec 12 §2.7: the WebRTC path is used only when the URL fragment carries both parameters.
+  const servedBySignalingWorker =
+    doc.querySelector('meta[name="tesroid-remote"][content="same-origin"]') !== null;
   const remote =
-    globalThis.location === undefined ? null : parseRemoteTransportParams(globalThis.location);
+    globalThis.location === undefined
+      ? null
+      : parseRemoteTransportParams(globalThis.location, servedBySignalingWorker);
   let storeRef: AppStore | null = null;
   const rtc =
     remote === null

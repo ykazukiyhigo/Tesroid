@@ -45,6 +45,23 @@
 - 接続の退席時、その接続に発行した認証情報を `POST …/credentials/{username}/revoke` で失効させ、記録を消す。
 - TURN シークレット未設定、または発行 API の失敗時は `{"type":"turn-unavailable"}` を返す（STUN のみで続行できる）。
 
+### 2.6 端末登録（車載ブラウザでトークンを打たないため）
+
+- 車載ブラウザで長いペアリングトークンを入力させないため、端末ごとに登録 Cookie を発行する。
+- Cookie: 名前 `tesroid_device`、値 `<端末 ID>.<署名>`（署名 = `base64url(HMAC-SHA256(PAIRING_TOKEN, "device:" + 端末 ID))`）。属性は `Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=34560000`（400 日、Chrome の上限）。
+- 有効な Cookie の条件は 2 つ。
+  - 署名が正しいこと（Worker 入口で検証し、正しいものだけを待ち合わせ部屋に渡す）
+  - 待ち合わせ部屋の端末一覧に、その端末 ID が登録されていること
+  - ペアリングトークンを作り直すと、全端末の署名が無効になる。
+- `GET /`（と `/index.html`）: 有効な Cookie があればクライアントを返し、Cookie の期限を延ばす。なければ `302` で `/pair/` へ転送する（URL フラグメントはブラウザが引き継ぐ）。
+- `/pair/` は登録用ページ（Static Assets）で、Cookie なしで見られる。
+- `POST /pair/api/start`: 未登録の端末向け。6 桁の確認コードと、推測できない要求 ID を発行する。有効期限は 5 分（`PAIRING_CODE_TTL_MS`）。同時に有効なコードは 20 件まで。
+- `GET /pair/api/status?id=<要求 ID>`: 状態（`pending` / `approved` / `expired` / `unknown`）を返す。`approved` のときは、その 1 回だけ登録 Cookie を発行し、要求を消す。
+- `POST /pair/api/approve`: 本文 `{"code":"<6 桁>"}`、`Authorization: Bearer <PAIRING_TOKEN>`。トークンが正しく、有効なコードなら、新しい端末 ID を登録して要求を承認済みにする。
+- `POST /pair/api/register`: `Authorization: Bearer <PAIRING_TOKEN>`。トークンを持つ端末自身を登録し、Cookie を発行する。
+- `/ws` で `Sec-WebSocket-Protocol` が `tesroid-signal.v1` だけのときは、登録 Cookie で車載ピアとして認証する。
+- `/pair/api/*` と `/ws` の試行は、§2.2 と同じレート制限で数える。
+
 ---
 
 ## 3. 非機能要件・制約条件
@@ -53,6 +70,7 @@
 - 想定負荷: 1 Worker = 1 家庭。Workers Free プランの範囲で運用できること（WebSocket Hibernation API を使い、待機中の課金時間を発生させない）。
 - シークレット（`PAIRING_TOKEN`, `HOME_SECRET`, `TURN_KEY_ID`, `TURN_KEY_API_TOKEN`）はログ・応答・静的ページに出さない（AGENTS.md §4-9）。
 - デプロイは Cloudflare CLI `cf`（`cloudflare.config.ts`）で行う。
+- 独自ドメインで配りたい場合は、`.env` の `TESROID_WORKER_DOMAIN`（例: `tv.example.com`）を `cloudflare.config.ts` の `domains` に入れ、`cf deploy` で Custom Domain と DNS レコードを作る。workers.dev の URL も残す（`workersDev: true`）。Worker を通るのはシグナリングと画面のファイルだけで、映像は通らない。
 - Worker 名は `.env` の `TESROID_WORKER_NAME` から読み、`cloudflare.config.ts` はそれを参照する。初回に決めて固定する（改名は新しい Worker の作成になり、URL が変わる）。推奨形は `tesroid-<英小文字と数字のランダム 6 文字>`。DNS ラベル規則（63 文字以内、英小文字・数字・ハイフン、先頭と末尾にハイフン不可）に合わない名前は拒否する。
 
 ## 4. 判明しているエッジケースとエラー時の振る舞い
@@ -73,9 +91,9 @@
   - **When** 資格なしで `GET /signal-check/` を要求する
   - **Then** `200` で開通確認ページが返り、本文にシークレットの値を含まない。
 - **AC-19 (クライアントの配信)**:
-  - **Given** デプロイ済みまたはローカルの Worker
-  - **When** 資格なしで `GET /` を要求する
-  - **Then** `200` で Tesroid クライアントの `index.html`（`#app` を含む）が返り、本文にシークレットの値を含まない。
+  - **Given** 登録 Cookie を持つ端末
+  - **When** `GET /` を要求する
+  - **Then** `200` で Tesroid クライアントの `index.html`（`#app` と `tesroid-remote` の印を含む）が返り、本文にシークレットの値を含まない。
 - **AC-02 (WebSocket 以外の `/ws` 拒否)**:
   - **Given** Worker
   - **When** `Upgrade` ヘッダーなしで `GET /ws` を要求する
@@ -144,6 +162,43 @@
   - **Given** Worker と、開通確認ページを開いた 2 つのブラウザ（自宅役・車役）
   - **When** 両者がそれぞれの資格で接続し、`signal` で SDP と ICE 候補を交換する
   - **Then** 両者の間で DataChannel が `open` になり、メッセージが往復する。
+
+- **AC-20 (未登録端末の転送)**:
+  - **Given** 登録 Cookie のない端末
+  - **When** `GET /` を要求する
+  - **Then** `302` で `/pair/` へ転送される。
+- **AC-21 (確認コードの発行)**:
+  - **Given** 登録 Cookie のない端末
+  - **When** `POST /pair/api/start` を要求する
+  - **Then** 6 桁の数字のコードと要求 ID が返り、`status` は `pending` になる。
+- **AC-22 (承認にはトークンが必要)**:
+  - **Given** 発行済みのコード
+  - **When** トークンなし、または誤ったトークンで `POST /pair/api/approve` を要求する
+  - **Then** `401` が返り、`status` は `pending` のまま。
+- **AC-23 (承認後の Cookie 発行は 1 回だけ)**:
+  - **Given** 正しいトークンで承認したコード
+  - **When** その要求 ID で `GET /pair/api/status` を 2 回要求する
+  - **Then** 1 回目は `approved` と `HttpOnly; Secure; SameSite=Strict` の登録 Cookie、2 回目は `unknown` が返る。
+- **AC-24 (確認コードの期限切れ)**:
+  - **Given** 有効期限を過ぎたコード
+  - **When** 正しいトークンで承認を試み、`status` を要求する
+  - **Then** 承認は `404` になり、`status` は `expired` になる。
+- **AC-25 (登録済み端末の利用)**:
+  - **Given** 登録 Cookie を持つ端末
+  - **When** `GET /` と、サブプロトコル `tesroid-signal.v1` だけの `/ws` を要求する
+  - **Then** `/` は Cookie の期限を延ばし（`Max-Age=34560000` で再発行）、`/ws` は車載ピアとして `welcome` を受け取る。
+- **AC-26 (不正な Cookie の拒否)**:
+  - **Given** 署名が誤った Cookie、または一覧にない端末 ID の Cookie
+  - **When** `GET /` と `/ws` を要求する
+  - **Then** `/` は `/pair/` へ転送され、`/ws` は `401` になる。
+- **AC-27 (トークンによる自己登録)**:
+  - **Given** 正しいトークン
+  - **When** `POST /pair/api/register` を要求する
+  - **Then** 登録 Cookie が発行され、その Cookie で `GET /` が転送されずに返る。
+- **AC-28 (確認コードでの端末登録の通し)**:
+  - **Given** 未登録の車役ブラウザと、トークンを持つ承認役ブラウザ
+  - **When** 車役で `/` を開いて表示されたコードを、承認役で入力して承認する
+  - **Then** 車役が自動で `/` に戻り、Tesroid クライアントが表示される。
 
 ## 6. 要確認事項
 

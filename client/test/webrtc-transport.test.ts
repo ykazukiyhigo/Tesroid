@@ -71,6 +71,17 @@ describe("仕様 12 AC-11 経路の選択", () => {
   });
 });
 
+describe("仕様 12 AC-24 Worker 配信時の Cookie 認証", () => {
+  it("印があれば pair なしでも、同じオリジンにトークンなしで接続する", () => {
+    expect(parseRemoteTransportParams(page(""), true)).toEqual({
+      signalUrl: "wss://worker.example/ws",
+      pairingToken: null,
+      forceRelay: false,
+    });
+    expect(parseRemoteTransportParams(page("#relay=1"), true)?.forceRelay).toBe(true);
+  });
+});
+
 describe("仕様 12 AC-17 同一オリジンのシグナリング", () => {
   it("pair だけなら、ページと同じオリジンの /ws（https なら wss）に接続する", () => {
     expect(parseRemoteTransportParams(page("#pair=abc123"))).toEqual({

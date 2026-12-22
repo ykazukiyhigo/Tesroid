@@ -21,9 +21,10 @@ async function join(credential: string, ip?: string): Promise<Peer> {
 }
 
 afterEach(async () => {
-  vi.restoreAllMocks();
   for (const peer of open.splice(0)) peer.close();
-  await sleep(50);
+  // Closing triggers TURN revocation; keep the fake API in place until it has run.
+  await sleep(200);
+  vi.restoreAllMocks();
 });
 
 function fakeTurnApi(status = 201) {

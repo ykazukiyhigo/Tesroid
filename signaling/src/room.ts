@@ -7,6 +7,7 @@ import {
   SignalCloseCode,
   type SignalServerMessage,
 } from "../../shared/src/signaling/index.ts";
+import { DeviceRegistry, type PairingStatus, type StartedPairing } from "./device-registry.ts";
 import {
   EMPTY_ROOM,
   otherRole,
@@ -17,6 +18,7 @@ import {
 import { cloudflareTurn } from "./turn.ts";
 
 export const ROLE_HEADER = "x-tesroid-signal-role";
+export const DEVICE_HEADER = "x-tesroid-signal-device";
 
 type Attachment = {
   connId: string;
@@ -29,8 +31,11 @@ const ROLES: readonly PeerRole[] = ["home", "car"];
 const encoder = new TextEncoder();
 
 export class SignalingRoom extends DurableObject<Env> {
+  private readonly devices: DeviceRegistry;
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    this.devices = new DeviceRegistry(ctx.storage.sql);
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     ctx.storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS turn_credentials (username TEXT PRIMARY KEY, conn_id TEXT NOT NULL)",
@@ -40,6 +45,10 @@ export class SignalingRoom extends DurableObject<Env> {
   override async fetch(request: Request): Promise<Response> {
     const role = request.headers.get(ROLE_HEADER);
     if (role !== "home" && role !== "car") return new Response("Bad Request", { status: 400 });
+    const deviceId = request.headers.get(DEVICE_HEADER);
+    if (deviceId !== null && !this.devices.isDevice(deviceId, Date.now())) {
+      return new Response("Unauthorized", { status: 401 });
+    }
 
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];
@@ -64,6 +73,26 @@ export class SignalingRoom extends DurableObject<Env> {
       webSocket: client,
       headers: { "Sec-WebSocket-Protocol": SIGNAL_SUBPROTOCOL },
     });
+  }
+
+  isDevice(deviceId: string): boolean {
+    return this.devices.isDevice(deviceId, Date.now());
+  }
+
+  addDevice(): string {
+    return this.devices.addDevice(Date.now());
+  }
+
+  startPairing(): StartedPairing | null {
+    return this.devices.startPairing(Date.now(), Number(this.env.PAIRING_CODE_TTL_MS));
+  }
+
+  pairingStatus(id: string): PairingStatus {
+    return this.devices.pairingStatus(id, Date.now());
+  }
+
+  approvePairing(code: string): boolean {
+    return this.devices.approvePairing(code, Date.now());
   }
 
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {

@@ -1,6 +1,7 @@
 export interface RemoteTransportParams {
   readonly signalUrl: string;
-  readonly pairingToken: string;
+  // null: the signaling Worker served this page and authenticates the device by its cookie.
+  readonly pairingToken: string | null;
   readonly forceRelay: boolean;
 }
 
@@ -11,15 +12,23 @@ export interface PageLocationLike {
 }
 
 // Spec: docs/specs/12-webrtc-transport.md#2.7
-export function parseRemoteTransportParams(page: PageLocationLike): RemoteTransportParams | null {
+export function parseRemoteTransportParams(
+  page: PageLocationLike,
+  servedBySignalingWorker = false,
+): RemoteTransportParams | null {
   const params = new URLSearchParams(page.hash.replace(/^#/, ""));
-  const pairingToken = params.get("pair")?.trim() ?? "";
-  if (!/^[A-Za-z0-9_-]+$/.test(pairingToken)) return null;
+  const pair = params.get("pair")?.trim() ?? "";
+  if (pair !== "" && !/^[A-Za-z0-9_-]+$/.test(pair)) return null;
+  if (pair === "" && !servedBySignalingWorker) return null;
   const explicit = params.get("signal")?.trim();
   const signalUrl =
     explicit && explicit.length > 0
       ? explicit
       : `${page.protocol === "https:" ? "wss:" : "ws:"}//${page.host}/ws`;
   if (!/^wss?:\/\/\S+$/.test(signalUrl)) return null;
-  return { signalUrl, pairingToken, forceRelay: params.get("relay") === "1" };
+  return {
+    signalUrl,
+    pairingToken: pair === "" ? null : pair,
+    forceRelay: params.get("relay") === "1",
+  };
 }

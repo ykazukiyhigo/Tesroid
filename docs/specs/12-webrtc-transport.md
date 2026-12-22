@@ -57,7 +57,9 @@
 
 ### 2.7 経路の選択（クライアント）
 
-- ページ URL のフラグメントに `pair=<ペアリングトークン>` があるときだけ WebRTC 経路を使う。それ以外は従来どおり WebSocket と HTTP を使う。
+- 次のどちらかのときだけ WebRTC 経路を使う。それ以外は従来どおり WebSocket と HTTP を使う。
+  - ページ URL のフラグメントに `pair=<ペアリングトークン>` がある（トークンで認証する）
+  - ページに `<meta name="tesroid-remote" content="same-origin">` がある。シグナリング Worker が配るクライアントにだけ、Worker がこの印を入れる。サブプロトコル `tesroid-signal.v1` だけで接続し、端末登録 Cookie で認証する（仕様 11 §2.6）
 - シグナリング URL は、フラグメントの `signal=<URL>` があればそれ、なければページと同じオリジンの `/ws`（`https` なら `wss`）。車載ブラウザは、シグナリング Worker が配る画面（仕様 11 §2.1）を `https://<Worker>/#pair=<トークン>` で開く。
 - フラグメントに `relay=1` があれば、`iceTransportPolicy: "relay"` で TURN 中継だけを使う（検証用）。このとき、相手から届いたプライベート IP（IPv4 の 10/8・172.16/12・192.168/16・169.254/16、IPv6 の fc00::/7・fe80::/10）の候補は使わない。Cloudflare TURN はプライベート IP への中継を拒否するため、その候補だけが先に届くと、Chrome はほかの候補がそろう前に ICE を失敗と判定する。
 - ペアリングトークンは URL フラグメントからだけ読む。`localStorage` / `sessionStorage` には保存しない（AGENTS.md §4-3）。
@@ -150,6 +152,10 @@
   - **Given** URL フラグメントに `pair` がない
   - **When** クライアントが起動する
   - **Then** 従来の WebSocket と HTTP を使う。
+- **AC-24 (Worker 配信時の Cookie 認証)**:
+  - **Given** `tesroid-remote` の印があり、URL フラグメントに `pair` がないページ
+  - **When** WebRTC 経路の設定を読み取る
+  - **Then** 同じオリジンの `/ws` に、ペアリングトークンなし（Cookie 認証）で接続する設定になる。
 - **AC-17 (同一オリジンのシグナリング)**:
   - **Given** `https://worker.example/` で開いたページの URL フラグメントに `pair` だけがある
   - **When** WebRTC 経路の設定を読み取る

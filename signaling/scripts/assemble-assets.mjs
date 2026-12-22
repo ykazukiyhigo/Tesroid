@@ -1,6 +1,7 @@
-// Builds the Worker's static assets: the Tesroid client at "/" and the check page at "/signal-check/".
+// Builds the Worker's static assets: the Tesroid client at "/", the pairing page at "/pair/"
+// and the check page at "/signal-check/".
 // Run the client build first (`npm run build` at the repository root).
-import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -14,6 +15,14 @@ if (!existsSync(join(clientDist, "index.html"))) {
 }
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, "signal-check"), { recursive: true });
+mkdirSync(join(out, "pair"), { recursive: true });
 cpSync(clientDist, out, { recursive: true });
 cpSync(join(here, "signal-check", "index.html"), join(out, "signal-check", "index.html"));
+cpSync(join(here, "pair", "index.html"), join(out, "pair", "index.html"));
+
+// The marker tells the client it was served by the Worker: signal on the same origin, authenticate by cookie.
+const indexPath = join(out, "index.html");
+const html = readFileSync(indexPath, "utf8");
+if (!html.includes("<head>")) throw new Error("client index.html has no <head>");
+writeFileSync(indexPath, html.replace("<head>", '<head>\n<meta name="tesroid-remote" content="same-origin">'));
 console.log(`assembled ${out}`);
