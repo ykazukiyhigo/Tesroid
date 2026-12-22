@@ -10,7 +10,7 @@
 
 ### 2.1 配信物とルーティング
 
-- `GET /` などの静的パスは Workers Static Assets から配信する（Phase 1 では 2 ピアの開通確認ページ、Phase 3 で車載クライアントに置き換える）。静的ページは秘密情報を含まない。
+- `GET /` などの静的パスは Workers Static Assets から配信する。`/` は、同じ版の Tesroid クライアント（`client/` のビルド成果物）。`/signal-check/` は、2 ピアの開通確認ページ。静的ページは秘密情報を含まない。
 - `/ws` だけを Worker のコードで処理する。`Upgrade: websocket` を伴わない `/ws` は `426` を返す。
 
 ### 2.2 認証（Worker 入口で完結し、認証前は待ち合わせ部屋に触れない）
@@ -70,8 +70,12 @@
 
 - **AC-01 (静的ページの配信)**:
   - **Given** デプロイ済みまたはローカルの Worker
-  - **When** 資格なしで `GET /` を要求する
+  - **When** 資格なしで `GET /signal-check/` を要求する
   - **Then** `200` で開通確認ページが返り、本文にシークレットの値を含まない。
+- **AC-19 (クライアントの配信)**:
+  - **Given** デプロイ済みまたはローカルの Worker
+  - **When** 資格なしで `GET /` を要求する
+  - **Then** `200` で Tesroid クライアントの `index.html`（`#app` を含む）が返り、本文にシークレットの値を含まない。
 - **AC-02 (WebSocket 以外の `/ws` 拒否)**:
   - **Given** Worker
   - **When** `Upgrade` ヘッダーなしで `GET /ws` を要求する

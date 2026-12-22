@@ -38,8 +38,15 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
   const modalRoot = root.querySelector("#modal-root") as HTMLElement | null;
 
   // Spec 12 §2.7: the WebRTC path is used only when the URL fragment carries both parameters.
-  const remote = parseRemoteTransportParams(globalThis.location?.hash ?? "");
-  const rtc = remote === null ? null : new RtcSession(remote);
+  const remote =
+    globalThis.location === undefined ? null : parseRemoteTransportParams(globalThis.location);
+  let storeRef: AppStore | null = null;
+  const rtc =
+    remote === null
+      ? null
+      : new RtcSession(remote, {
+          onRouteChange: (route) => storeRef?.dispatch({ type: "SET_TRANSPORT_ROUTE", route }),
+        });
   rtc?.connect();
   const rest = new FetchRestApiClient(
     "",
@@ -56,7 +63,6 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
   const metrics = new ClientMetricsCollector({ transport });
   const telemetry = new ClientTelemetryReporter({ transport });
 
-  let storeRef: AppStore | null = null;
   let resizeReporter: ViewportResizeReporter | null = null;
   // Spec 06 §2.2: タッチ正規化空間は有効レイアウト寸法（共有 alignLayoutDimensions の結果）。設定変更でも再適用する。
   let lastRawViewport: {

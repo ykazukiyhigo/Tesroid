@@ -9,7 +9,9 @@ import {
   type ClientDataChannel,
   createDataChannelFetch,
   DataChannelWebSocket,
+  isPrivateCandidate,
   parseRemoteTransportParams,
+  RpcQueue,
   type RpcSender,
 } from "../src/transport/index.js";
 import { FakeClock } from "./helpers/ui-harness.js";
@@ -55,14 +57,39 @@ async function flush(): Promise<void> {
   await new Promise((r) => setTimeout(r, 0));
 }
 
+const page = (hash: string, protocol = "https:", host = "worker.example") => ({
+  protocol,
+  host,
+  hash,
+});
+
 describe("仕様 12 AC-11 経路の選択", () => {
-  it("signal と pair の片方しかなければ WebRTC 経路を使わない", () => {
-    expect(parseRemoteTransportParams("#signal=wss%3A%2F%2Fsignal.example%2Fws")).toBeNull();
-    expect(parseRemoteTransportParams("#pair=abc123")).toBeNull();
-    expect(parseRemoteTransportParams("")).toBeNull();
+  it("pair が無ければ WebRTC 経路を使わない", () => {
+    expect(parseRemoteTransportParams(page("#signal=wss%3A%2F%2Fsignal.example%2Fws"))).toBeNull();
+    expect(parseRemoteTransportParams(page(""))).toBeNull();
+    expect(parseRemoteTransportParams(page("#pair=bad%20token"))).toBeNull();
+  });
+});
+
+describe("仕様 12 AC-17 同一オリジンのシグナリング", () => {
+  it("pair だけなら、ページと同じオリジンの /ws（https なら wss）に接続する", () => {
+    expect(parseRemoteTransportParams(page("#pair=abc123"))).toEqual({
+      signalUrl: "wss://worker.example/ws",
+      pairingToken: "abc123",
+      forceRelay: false,
+    });
     expect(
-      parseRemoteTransportParams("#signal=wss%3A%2F%2Fsignal.example%2Fws&pair=abc123"),
-    ).toEqual({ signalUrl: "wss://signal.example/ws", pairingToken: "abc123" });
+      parseRemoteTransportParams(
+        page("#signal=wss%3A%2F%2Fsignal.example%2Fws&pair=abc123", "http:", "127.0.0.1:18090"),
+      )?.signalUrl,
+    ).toBe("wss://signal.example/ws");
+  });
+});
+
+describe("仕様 12 AC-18 TURN 強制", () => {
+  it("relay=1 なら TURN 中継だけを使う設定になる", () => {
+    expect(parseRemoteTransportParams(page("#pair=abc123&relay=1"))?.forceRelay).toBe(true);
+    expect(parseRemoteTransportParams(page("#pair=abc123&relay=0"))?.forceRelay).toBe(false);
   });
 });
 
@@ -130,5 +157,52 @@ describe("仕様 12 AC-16 RPC 応答の時間切れ", () => {
     const pending = fetchLike("/api/status");
     clock.advanceBy(DATACHANNEL_RPC_TIMEOUT_MS);
     await expect(pending).rejects.toThrow(TypeError);
+  });
+});
+
+describe("仕様 12 AC-22 作り直し時の REST 要求の扱い", () => {
+  it("未送信と GET は再送対象に戻り、送信済みの POST だけが失敗する", async () => {
+    const queue = new RpcQueue();
+    const frame = (n: number) => new Uint8Array([n]);
+    const outcomes: string[] = [];
+    const entry = (name: string, method: string, n: number) => ({
+      method,
+      frames: [frame(n)],
+      resolve: () => outcomes.push(`${name}:ok`),
+      reject: () => outcomes.push(`${name}:failed`),
+    });
+    queue.add(1, entry("get", "GET", 1));
+    queue.add(2, entry("post", "POST", 2));
+    expect(queue.takeUnsent()).toEqual([frame(1), frame(2)]);
+    queue.add(3, entry("unsent", "PUT", 3));
+
+    queue.channelLost();
+
+    expect(outcomes).toEqual(["post:failed"]);
+    expect(queue.takeUnsent()).toEqual([frame(1), frame(3)]);
+    queue.settle({ id: 1, status: 200, headers: {}, body: "" });
+    expect(outcomes).toEqual(["post:failed", "get:ok"]);
+  });
+});
+
+describe("仕様 12 AC-23 TURN 強制時のプライベート候補の除外", () => {
+  it("プライベート IP の候補だけを除外対象と判定する", () => {
+    const v4 = (...octets: number[]) => octets.join(".");
+    const cand = (address: string) => `candidate:1 1 udp 2122260223 ${address} 50000 typ host`;
+    const privateAddresses = [
+      v4(10, 1, 2, 3),
+      v4(172, 20, 1, 2),
+      v4(192, 168, 7, 9),
+      v4(169, 254, 1, 1),
+      "fd12::1",
+      "fe80::1",
+    ];
+    for (const address of privateAddresses) {
+      expect(isPrivateCandidate(cand(address))).toBe(true);
+    }
+    for (const address of [v4(203, 0, 113, 7), v4(172, 32, 0, 1), "2001:db8::1"]) {
+      expect(isPrivateCandidate(cand(address))).toBe(false);
+    }
+    expect(isPrivateCandidate(`a=${cand(v4(192, 168, 7, 9))}`)).toBe(true);
   });
 });

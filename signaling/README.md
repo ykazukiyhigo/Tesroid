@@ -1,6 +1,6 @@
 # Tesroid シグナリング Worker
 
-車載ブラウザと自宅の Tesroid を WebRTC で直接（直結できなければ Cloudflare Realtime TURN 経由で）つなぐための、待ち合わせ専用の Cloudflare Worker。映像は通さない。要件は [仕様書 11](../docs/specs/11-webrtc-signaling.md)、用語と境界は [docs/domain/signaling.md](../docs/domain/signaling.md)、全体計画は [Plan 009](../docs/plans/009-workers-webrtc-signaling.md)。
+車載ブラウザと自宅の Tesroid を WebRTC で直接（直結できなければ Cloudflare Realtime TURN 経由で）つなぐための、待ち合わせ専用の Cloudflare Worker。映像は通さない。同じ Worker が、車載ブラウザ向けに Tesroid クライアント（`/`）と開通確認ページ（`/signal-check/`）を配る。要件は [仕様書 11](../docs/specs/11-webrtc-signaling.md)、用語と境界は [docs/domain/signaling.md](../docs/domain/signaling.md)、全体計画は [Plan 009](../docs/plans/009-workers-webrtc-signaling.md)。
 
 ## 構成
 
@@ -10,7 +10,8 @@
 | `src/room.ts` | 待ち合わせ部屋（Durable Object、SQLite、WebSocket Hibernation API） |
 | `src/room-state.ts` | 部屋の席の純粋遷移関数 `transitionRoom` |
 | `src/turn.ts` | Cloudflare Realtime TURN の認証情報の発行・失効 |
-| `public/index.html` | 開通確認ページ（Static Assets） |
+| `signal-check/index.html` | 開通確認ページ（Static Assets の `/signal-check/`） |
+| `scripts/assemble-assets.mjs` | クライアントのビルド成果物（`../client/dist`）と開通確認ページを `.assets/` にまとめる |
 | `../shared/src/signaling/` | メッセージ型・定数・検証（自宅側・車側と共有する唯一の正典） |
 
 ## 前提
@@ -29,7 +30,7 @@ docker compose run --rm tool npm run typecheck
 docker compose run --rm tool npm test          # 仕様 11 AC-02〜AC-17（workerd 上）
 ```
 
-AC-01・AC-18 は、静的ページの配信と 2 つのブラウザが必要なので、`cf dev` に対して E2E で確かめる。
+AC-01・AC-18・AC-19 は、静的ページの配信と 2 つのブラウザが必要なので、`cf dev` に対して E2E で確かめる。先にリポジトリのルートでクライアントをビルドしておく（`npm run build`）。
 
 ```bash
 umask 077
@@ -40,7 +41,7 @@ TURN_KEY_ID=local-dev-unset
 TURN_KEY_API_TOKEN=local-dev-unset
 TURN_API_BASE=http://127.0.0.1:9/turn
 VARS
-docker compose up -d dev                       # http://127.0.0.1:8797（SIGNAL_DEV_PORT で変更可）
+docker compose up -d dev                       # http://127.0.0.1:8797（SIGNAL_DEV_PORT で変更可）。起動時に .assets/ をまとめる
 # Playwright（ホストネットワーク）で e2e/signaling.e2e.mjs を実行する。
 # SIGNAL_BASE_URL、E2E_PAIRING_TOKEN、E2E_HOME_SECRET を環境変数で渡す。
 docker compose down
@@ -75,11 +76,19 @@ docker compose down
    VARS
    ```
 
-4. デプロイする。
+4. リポジトリのルートでクライアントをビルドしてから、デプロイする。`npm run deploy` は `.assets/` をまとめてから `cf deploy` を呼ぶ。
 
    ```bash
-   docker compose run --rm tool npx cf deploy --dry-run
-   docker compose run --rm tool npx cf deploy --secrets-file .secrets.env
+   docker compose run --rm tool npm run deploy -- --secrets-file .secrets.env
    ```
 
-車載ブラウザ用のペアリング URL の提示と、自宅側（Tesroid サーバー）の接続は、Plan 009 の Phase 2〜4 で扱う。
+5. 終わったらログアウトする（コンテナにはキーリングがなく、認証情報が平文で `.home/` に残るため）。
+
+   ```bash
+   docker compose run --rm tool npx cf auth logout
+   ```
+
+## 使い方
+
+- 自宅の Tesroid に `SIGNAL_URL=wss://<Worker 名>.<サブドメイン>.workers.dev/ws` と `SIGNAL_HOME_SECRET=<HOME_SECRET>` を渡す（仕様 12 §2.1）。
+- 車載ブラウザでは `https://<Worker 名>.<サブドメイン>.workers.dev/#pair=<PAIRING_TOKEN>` をブックマークする。`&relay=1` を付けると TURN 中継だけを使う（検証用）。

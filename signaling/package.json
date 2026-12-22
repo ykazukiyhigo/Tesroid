@@ -4,12 +4,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "cf dev",
-    "build": "cf build",
-    "deploy": "cf deploy",
+    "dev": "npm run assets && cf dev",
+    "build": "npm run assets && cf build",
+    "deploy": "npm run assets && cf deploy",
     "types": "cf workers types",
     "typecheck": "cf workers types && tsc --noEmit -p tsconfig.json",
-    "test": "vp test run"
+    "test": "vp test run",
+    "assets": "node scripts/assemble-assets.mjs"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.2.2",

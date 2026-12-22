@@ -11,8 +11,10 @@ function sendJson(res, status, body) {
 const PAGE = `<!doctype html>
 <html><head><meta charset="utf-8"><title>WebRTC E2E touch target</title>
 <style>html,body{margin:0;height:100%;background:#2a6;color:#fff;font:48px sans-serif}</style></head>
-<body><div id="target" style="height:100%;display:flex;align-items:center;justify-content:center">touch me</div>
+<body><div id="target" style="height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center">touch me<div id="tick">0</div></div>
 <script>
+let n = 0;
+setInterval(() => { document.getElementById("tick").textContent = String(++n); }, 100);
 const report = (kind) => fetch("/__e2e/event", { method: "POST", body: kind, keepalive: true });
 report("load");
 addEventListener("touchstart", () => report("touchstart"), { capture: true, passive: true });

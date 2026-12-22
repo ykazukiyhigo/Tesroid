@@ -66,6 +66,9 @@ export interface HudUiState {
   readonly lastResetClickedAtMs: number;
 }
 
+// Spec 12 §2.9: null means the WebSocket path, or WebRTC before a candidate pair is selected.
+export type TransportRouteLabel = "P2P" | "TURN" | null;
+
 export interface AppState {
   readonly route: AppRoute;
   readonly wsStatus: WsConnectionStatus;
@@ -79,6 +82,7 @@ export interface AppState {
   readonly metricsSummary: MetricsSummary | null;
   readonly activeModal: ActiveModalState;
   readonly hud: HudUiState;
+  readonly transportRoute: TransportRouteLabel;
   readonly remainingPinAttempts: number;
   readonly errorBanner: string | null;
   readonly lastCloseReason: string | null;
@@ -90,6 +94,7 @@ export type AppAction =
   | { readonly type: "SET_ROUTE"; readonly route: AppRoute }
   | { readonly type: "SET_SYSTEM_STATUS"; readonly status: SystemStatusResponse }
   | { readonly type: "SET_WS_STATUS"; readonly wsStatus: WsConnectionStatus }
+  | { readonly type: "SET_TRANSPORT_ROUTE"; readonly route: TransportRouteLabel }
   | { readonly type: "SET_POWER_STATE"; readonly powerState: PowerState }
   | { readonly type: "SET_STREAMING_STATE"; readonly streamingState: StreamingState }
   | { readonly type: "SET_ROLE"; readonly role: SessionRole | null }
@@ -228,6 +233,7 @@ export function createInitialAppState(): AppState {
     metricsSummary: null,
     activeModal: { kind: "none" },
     hud: createInitialHudState(),
+    transportRoute: null,
     remainingPinAttempts: AUTH_SECURITY_CONSTANTS.maxConsecutiveFailures,
     errorBanner: null,
     lastCloseReason: null,

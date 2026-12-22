@@ -22,7 +22,7 @@ Cloudflare Tunnel の Public Hostname 経由で映像を流す現行構成は、
 | :--- | :--- | :--- | :--- |
 | **Phase 1** | `feat/webrtc-signaling` | 仕様書 11、`shared/src/signaling/`、シグナリング Worker（Durable Object + Static Assets）、開通確認ページ | 仕様 11 の AC-01〜AC-18、`npm run check` / `npm test` / `npm run build`、`cf deploy --dry-run` |
 | Phase 2 | `feat/webrtc-signaling`（Phase 1 から継続） | 仕様書 12。自宅側 WebRTC ピア（node-datachannel）、DataChannel 上の WebSocket・REST の運搬、クライアントの経路選択（URL フラグメント） | 仕様 12 の AC-01〜AC-16、既存テスト全 PASS、LAN 内 PC で同等動作（AC-12） |
-| Phase 3 | `feat/webrtc-client` | 車載クライアントの WebRTC 経路、ICE restart と再接続、`CATCHUP` との整合、経路種別の表示 | 回線断・TURN 強制での継続視聴 |
+| Phase 3 | `feat/webrtc-signaling`（継続） | Worker からのクライアント配信、PeerConnection の作り直しによる回線断からの復帰、TURN 強制、経路の表示 | 仕様 12 の AC-17〜AC-23、仕様 11 の AC-19、回線断・TURN 強制での継続視聴（E2E） |
 | Phase 4 | `feat/webrtc-installer` | `cf` CLI 連携のインストーラ（ログイン、Worker 名の決定と固定、デプロイ、シークレット、TURN キー、ペアリング URL 提示）と後始末手順 | クリーン環境から導入でき、再実行で URL が変わらない |
 | Phase 5 | — | 実車走行検証（トンネル・弱電界を含む）と既定経路の切替判断 | 現行 Tunnel 経路と比べて劣化がない |
 
@@ -53,7 +53,15 @@ Cloudflare Tunnel の Public Hostname 経由で映像を流す現行構成は、
 4. `client/src/transport/webrtc/`: `RtcSession`、DataChannel 上の `WebSocketLike` と `FetchLike`。`main.ts` で URL フラグメントに `signal` と `pair` があるときだけ使う。
 5. `e2e/webrtc/`: フォーク版 Tesroid を別ポートで起動し、PC ブラウザから WebRTC 経路だけで初期設定・ログイン・視聴・タップができることを確かめる（AC-12）。
 
-## 5. リスクと対処
+## 5. Phase 3 の決定と作業
+
+- 車載ブラウザ向けのクライアントは、シグナリング Worker の Static Assets から配る（`/`）。ブックマークは `https://<Worker>/#pair=<トークン>` の 1 つで、シグナリングは同じオリジンの `/ws`。開通確認ページは `/signal-check/` に移した。Worker とサーバーの版はそろえて配る（Phase 4 のインストーラで扱う）。
+- 回線断からの復帰は、ICE restart ではなく PeerConnection の作り直しで行う。自宅側（libdatachannel）は、新しい offer で古い接続を閉じる。クライアントは、WebSocket の回線断と同じく `ReconnectingWsClient` の再接続とセッション継続に乗せる。WebRTC 専用の分岐は持たない。
+- シグナリングだけが切れても、健全な PeerConnection は閉じない。
+- 作り直しの間の REST 要求は、未送信のものと `GET` は送り直し、送信済みの `POST` などは失敗にする（二重処理を避ける）。
+- `relay=1`（TURN 強制）では、相手のプライベート IP の候補を使わない。Cloudflare TURN はプライベート IP への中継を拒否し、Chrome はその候補だけで ICE を早々に失敗と判定するため（E2E で再現して確認）。
+
+## 6. リスクと対処
 
 | リスク | 対処 |
 | :--- | :--- |

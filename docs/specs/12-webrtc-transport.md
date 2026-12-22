@@ -57,8 +57,28 @@
 
 ### 2.7 経路の選択（クライアント）
 
-- ページ URL のフラグメントに `signal=<シグナリング URL>` と `pair=<ペアリングトークン>` の両方があるときだけ WebRTC 経路を使う。それ以外は従来どおり WebSocket と HTTP を使う。
+- ページ URL のフラグメントに `pair=<ペアリングトークン>` があるときだけ WebRTC 経路を使う。それ以外は従来どおり WebSocket と HTTP を使う。
+- シグナリング URL は、フラグメントの `signal=<URL>` があればそれ、なければページと同じオリジンの `/ws`（`https` なら `wss`）。車載ブラウザは、シグナリング Worker が配る画面（仕様 11 §2.1）を `https://<Worker>/#pair=<トークン>` で開く。
+- フラグメントに `relay=1` があれば、`iceTransportPolicy: "relay"` で TURN 中継だけを使う（検証用）。このとき、相手から届いたプライベート IP（IPv4 の 10/8・172.16/12・192.168/16・169.254/16、IPv6 の fc00::/7・fe80::/10）の候補は使わない。Cloudflare TURN はプライベート IP への中継を拒否するため、その候補だけが先に届くと、Chrome はほかの候補がそろう前に ICE を失敗と判定する。
 - ペアリングトークンは URL フラグメントからだけ読む。`localStorage` / `sessionStorage` には保存しない（AGENTS.md §4-3）。
+
+### 2.8 回線断からの復帰（クライアント）
+
+- 次のどれかで、PeerConnection を作り直して offer を送り直す（自宅ピアが在席しているとき）。
+  - `connectionState` が `failed` になる
+  - `connectionState` が `disconnected` のまま 5 秒続く
+  - シグナリングの接続が切れて、再接続後に自宅ピアの在席が確認できる
+- 作り直す前に、古い PeerConnection 上の `tesroid-media` をすべて閉じる。`ReconnectingWsClient` は、WebSocket の回線断と同じく再接続し、仕様 02 §2.2 のセッション継続と仕様 03 の追っかけ再生で視聴を続ける。WebRTC 経路のための特別な分岐は持たない。
+- シグナリングの再接続は 1 秒から始めて倍にし、最大 10 秒とする。ブラウザの `online` イベントでは待たずにすぐ再接続する。
+- PeerConnection を作り直すとき、`tesroid-rpc` の要求は次のように扱う。
+  - まだ送っていない要求: 新しい接続で送る
+  - 送信済みで応答待ちの `GET`: 新しい接続で送り直す（何度送っても結果が変わらないため）
+  - 送信済みで応答待ちのそれ以外（`POST` など）: 失敗として返す（二重に処理されるおそれがあるため）
+
+### 2.9 経路の表示（クライアント）
+
+- DataChannel が開いたあと、および PeerConnection の状態が変わるたびに、`getStats()` で選択中の候補ペアを調べる。自分側の候補が `relay` なら `TURN`、それ以外なら `P2P` とする。
+- 経路は、HUD の信号表示に小さく出す。WebSocket 経路では何も出さない。
 
 ---
 
@@ -127,9 +147,37 @@
   - **When** トークンなしで `GET /api/metrics/summary` を呼ぶ
   - **Then** `401` が返る（HTTP でループバックから呼んだ場合と異なり、素通りしない）。
 - **AC-11 (経路の選択)**:
-  - **Given** URL フラグメントに `signal` と `pair` の片方しかない
+  - **Given** URL フラグメントに `pair` がない
   - **When** クライアントが起動する
   - **Then** 従来の WebSocket と HTTP を使う。
+- **AC-17 (同一オリジンのシグナリング)**:
+  - **Given** `https://worker.example/` で開いたページの URL フラグメントに `pair` だけがある
+  - **When** WebRTC 経路の設定を読み取る
+  - **Then** シグナリング URL が `wss://worker.example/ws` になる。
+- **AC-18 (TURN 強制)**:
+  - **Given** URL フラグメントに `pair` と `relay=1` がある
+  - **When** WebRTC 経路の設定を読み取る
+  - **Then** `iceTransportPolicy` が `relay` になる。
+- **AC-22 (作り直し時の REST 要求の扱い)**:
+  - **Given** 未送信の要求、送信済みの `GET`、送信済みの `POST` がそれぞれ 1 件ある
+  - **When** `tesroid-rpc` が失われる
+  - **Then** 未送信の要求と `GET` は再送の対象になり、`POST` だけが失敗する。
+- **AC-23 (TURN 強制時のプライベート候補の除外)**:
+  - **Given** `relay=1` の状態
+  - **When** 相手からプライベート IP または公開 IP の候補が届く
+  - **Then** プライベート IP の候補だけを使わない。
+- **AC-19 (回線断からの復帰)**:
+  - **Given** WebRTC 経路で視聴中
+  - **When** 自宅側のネットワークを 15 秒間切って戻す
+  - **Then** クライアントが再接続し、新しい映像フレームが描画される。
+- **AC-20 (TURN 強制での動作)**:
+  - **Given** `relay=1` 付きで開いたクライアント
+  - **When** PIN で認証して視聴する
+  - **Then** TURN 中継の経路で映像が描画され、HUD に `TURN` と出る。
+- **AC-21 (経路の表示)**:
+  - **Given** WebRTC 経路の状態
+  - **When** 選択中の候補ペアの自分側が `relay`、または `host` / `srflx` になる
+  - **Then** HUD の信号表示にそれぞれ `TURN`、`P2P` と出る。WebSocket 経路では何も出ない。
 - **AC-14 (クローズ通知の WebSocketLike への反映)**:
   - **Given** media チャネル上の `WebSocketLike`
   - **When** `code=4009`、`reason="reason"` のクローズ通知を受け取る

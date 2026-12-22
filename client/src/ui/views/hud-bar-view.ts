@@ -154,6 +154,7 @@ export class HudBarView {
       fpsRounded,
       String(targetFps),
       String(targetBufferMs),
+      state.transportRoute ?? "-",
     ].join("|");
 
     if (this.telemetryCluster !== null && telemetryKey !== this.lastTelemetryKey) {

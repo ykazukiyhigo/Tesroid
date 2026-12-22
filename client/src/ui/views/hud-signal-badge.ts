@@ -52,6 +52,10 @@ export function createSignalBadge(
     className: "hud-fps-badge",
     attrs: { "data-testid": "hud-fps-badge" },
   });
+  const routeEl = el(doc, "span", {
+    className: "hud-route-badge is-hidden",
+    attrs: { "data-testid": "hud-route-badge" },
+  });
 
   const root = el(
     doc,
@@ -60,7 +64,7 @@ export function createSignalBadge(
       className: "hud-badge hud-rtt-badge",
       attrs: { "data-testid": "hud-rtt-badge" },
     },
-    [el(doc, "span", { className: "hud-rtt-row" }, [bars, dotEl, rttTextEl]), fpsBadgeEl],
+    [el(doc, "span", { className: "hud-rtt-row" }, [bars, dotEl, rttTextEl, routeEl]), fpsBadgeEl],
   );
 
   const update = (nextState: AppState, nextTargetFps: number): void => {
@@ -112,6 +116,19 @@ export function createSignalBadge(
     }
     if (fpsBadgeEl.textContent !== fpsText) {
       fpsBadgeEl.textContent = fpsText;
+    }
+
+    const route = nextState.transportRoute;
+    const nextRouteClass =
+      route === null
+        ? "hud-route-badge is-hidden"
+        : `hud-route-badge route--${route.toLowerCase()}`;
+    if (routeEl.className !== nextRouteClass) {
+      routeEl.className = nextRouteClass;
+    }
+    const nextRouteText = route ?? "";
+    if (routeEl.textContent !== nextRouteText) {
+      routeEl.textContent = nextRouteText;
     }
   };
 
