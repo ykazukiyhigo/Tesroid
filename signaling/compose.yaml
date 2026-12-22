@@ -16,6 +16,7 @@ x-tool: &tool
     HOME: /repo/signaling/.home
     npm_config_cache: /repo/signaling/.npm
     TESROID_WORKER_NAME: ${TESROID_WORKER_NAME:-}
+    TESROID_WORKER_DOMAIN: ${TESROID_WORKER_DOMAIN:-}
   volumes:
     - ..:/repo
 
