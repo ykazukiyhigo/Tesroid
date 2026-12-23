@@ -18,6 +18,8 @@ x-tool: &tool
     TESROID_WORKER_NAME: ${TESROID_WORKER_NAME:-}
     TESROID_WORKER_DOMAIN: ${TESROID_WORKER_DOMAIN:-}
     TESROID_WORKERS_DEV: ${TESROID_WORKERS_DEV:-}
+    # Non-interactive confirmation for scripts/install-remote.sh --uninstall (spec 13 §2.10).
+    TESROID_CONFIRM_WORKER: ${TESROID_CONFIRM_WORKER:-}
   volumes:
     - ..:/repo
 

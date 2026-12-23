@@ -61,7 +61,7 @@
 
 ### 2.10 後始末（`--uninstall`）
 
-- 確認のため Worker 名の入力を求め、一致したときだけ次を行う。
+- 確認のため Worker 名の入力を求め（端末がないときは環境変数 `TESROID_CONFIRM_WORKER`）、一致したときだけ次を行う。
   1. `cf workers delete <Worker 名>`（Worker と Durable Object を消す）
   2. `cf realtime turn keys delete <TURN_KEY_ID>`
   3. `docker compose down`（`--purge` のときは永続ボリュームも消す）
