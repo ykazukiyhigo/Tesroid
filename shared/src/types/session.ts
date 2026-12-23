@@ -43,6 +43,7 @@ export const FACTORY_RESET_DATA_ENTRIES = [
   "chrome-profile",
   "lockout.json",
   "telemetry",
+  "trusted-devices.json",
 ] as const;
 
 export interface SystemStatusResponse {

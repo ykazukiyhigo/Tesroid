@@ -131,7 +131,8 @@ export function assertValidServerControlMessage(
         !isString(value.token) ||
         !isFiniteNumber(value.streamEpoch) ||
         !isRecord(value.settings) ||
-        !isPowerState(value.powerState)
+        !isPowerState(value.powerState) ||
+        (value.deviceToken !== undefined && !isString(value.deviceToken))
       ) {
         throw new ProtocolError("INVALID_CONTROL_JSON", "Invalid AUTH_OK fields");
       }

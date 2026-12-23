@@ -6,6 +6,7 @@ import {
 } from "@tesroid/shared";
 import type { Clock } from "../../infra/index.js";
 import type { SettingsRepository } from "../settings/ports.js";
+import type { DeviceTrustStore } from "./device-trust-store.js";
 import type { LockoutManager } from "./lockout-store.js";
 import type {
   AuthServicePort,
@@ -24,6 +25,7 @@ export interface AuthServiceDeps {
   readonly tokenStore: SessionTokenStore;
   readonly lockout: LockoutManager;
   readonly shutdownHandler?: LockoutShutdownHandler;
+  readonly deviceTrust?: DeviceTrustStore;
 }
 
 export class AuthService implements AuthServicePort {
@@ -144,6 +146,23 @@ export class AuthService implements AuthServicePort {
   // Spec: docs/specs/01-auth-security.md#2.1
   revokeAllTokens(): void {
     this.deps.tokenStore.revokeAll();
+    // Spec: docs/specs/12-webrtc-transport.md#2.10 — a PIN change also forgets every remembered car.
+    void this.deps.deviceTrust?.revokeAll().catch(() => undefined);
+  }
+
+  // Spec: docs/specs/12-webrtc-transport.md#2.10
+  issueDeviceTrust(deviceId: string): Promise<string | null> {
+    return this.deps.deviceTrust?.issue(deviceId) ?? Promise.resolve(null);
+  }
+
+  // Spec: docs/specs/12-webrtc-transport.md#2.10
+  verifyDeviceTrust(deviceId: string, token: string): Promise<boolean> {
+    return this.deps.deviceTrust?.verify(deviceId, token) ?? Promise.resolve(false);
+  }
+
+  // Spec: docs/specs/12-webrtc-transport.md#2.10
+  revokeDeviceTrust(deviceId: string): Promise<void> {
+    return this.deps.deviceTrust?.revoke(deviceId) ?? Promise.resolve();
   }
 
   // Spec: docs/specs/01-auth-security.md#2.2

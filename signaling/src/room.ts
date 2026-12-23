@@ -4,10 +4,18 @@ import {
   parseClientMessage,
   SIGNAL_SUBPROTOCOL,
   SIGNAL_TURN_TTL_SECONDS,
+  type SignalCarDevice,
   SignalCloseCode,
   type SignalServerMessage,
 } from "../../shared/src/signaling/index.ts";
-import { DeviceRegistry, type PairingStatus, type StartedPairing } from "./device-registry.ts";
+import {
+  type DeviceRecord,
+  DeviceRegistry,
+  type NewDevice,
+  type PairingStatus,
+  type PendingPairing,
+  type StartedPairing,
+} from "./device-registry.ts";
 import {
   EMPTY_ROOM,
   otherRole,
@@ -19,13 +27,22 @@ import { cloudflareTurn } from "./turn.ts";
 
 export const ROLE_HEADER = "x-tesroid-signal-role";
 export const DEVICE_HEADER = "x-tesroid-signal-device";
+export const TRUST_HEADER = "x-tesroid-signal-trust";
 
 type Attachment = {
   connId: string;
   role: PeerRole;
   joinedAtMs: number;
   status: "seated" | "evicted";
+  // Set when a car joined with its registration cookie (spec 11 §2.8).
+  deviceId?: string | null;
+  trust?: string | null;
 };
+
+export interface AdminState {
+  readonly pending: PendingPairing[];
+  readonly devices: (DeviceRecord & { readonly current: boolean })[];
+}
 
 const ROLES: readonly PeerRole[] = ["home", "car"];
 const encoder = new TextEncoder();
@@ -46,9 +63,10 @@ export class SignalingRoom extends DurableObject<Env> {
     const role = request.headers.get(ROLE_HEADER);
     if (role !== "home" && role !== "car") return new Response("Bad Request", { status: 400 });
     const deviceId = request.headers.get(DEVICE_HEADER);
-    if (deviceId !== null && !this.devices.isDevice(deviceId, Date.now())) {
+    if (deviceId !== null && this.devices.touch(deviceId, "car", Date.now()) === null) {
       return new Response("Unauthorized", { status: 401 });
     }
+    const trust = deviceId === null ? null : request.headers.get(TRUST_HEADER);
 
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];
@@ -65,7 +83,8 @@ export class SignalingRoom extends DurableObject<Env> {
       server.accept();
       server.close(rejection.code, "seat occupied");
     } else {
-      this.applyJoin(effects, server, role, nowMs);
+      this.applyJoin(effects, server, role, nowMs, { deviceId, trust });
+      this.notifyCarDevice();
       this.ctx.waitUntil(this.revokeOrphanedTurn());
     }
     return new Response(null, {
@@ -76,15 +95,60 @@ export class SignalingRoom extends DurableObject<Env> {
   }
 
   isDevice(deviceId: string): boolean {
-    return this.devices.isDevice(deviceId, Date.now());
+    return this.devices.touch(deviceId, "car", Date.now()) !== null;
+  }
+
+  isAdmin(deviceId: string): boolean {
+    return this.devices.touch(deviceId, "admin", Date.now()) !== null;
   }
 
   addDevice(): string {
     return this.devices.addDevice(Date.now());
   }
 
-  startPairing(): StartedPairing | null {
-    return this.devices.startPairing(Date.now(), Number(this.env.PAIRING_CODE_TTL_MS));
+  startPairing(hint: string): StartedPairing | null {
+    return this.devices.startPairing(Date.now(), Number(this.env.PAIRING_CODE_TTL_MS), hint);
+  }
+
+  createAdminInvite(): Promise<{ invite: string; expiresAt: number } | null> {
+    return this.devices.createInvite(Date.now(), Number(this.env.ADMIN_INVITE_TTL_MS));
+  }
+
+  redeemAdminInvite(invite: string): Promise<string | null> {
+    return this.devices.redeemInvite(invite, Date.now());
+  }
+
+  // Spec: docs/specs/11-webrtc-signaling.md#2.7
+  adminState(adminId: string): AdminState {
+    return {
+      pending: this.devices.pendingPairings(Date.now()),
+      devices: this.devices.listDevices().map((d) => ({ ...d, current: d.id === adminId })),
+    };
+  }
+
+  approvePairingById(id: string, device: NewDevice): boolean {
+    return this.devices.approvePairingById(id, Date.now(), device);
+  }
+
+  // Spec: docs/specs/11-webrtc-signaling.md#2.8
+  updateCar(id: string, change: { name?: string; pinless?: boolean }): boolean {
+    const updated = this.devices.updateCar(id, change);
+    if (updated === null) return false;
+    if (this.seatedCarDeviceId() === id) this.notifyCarDevice();
+    return true;
+  }
+
+  // Spec: docs/specs/11-webrtc-signaling.md#2.8
+  revokeDevice(id: string): boolean {
+    if (!this.devices.removeDevice(id)) return false;
+    const car = this.seated("car");
+    if (car && this.attachment(car)?.deviceId === id) {
+      car.close(SignalCloseCode.DeviceRevoked, "device revoked");
+      this.ctx.waitUntil(this.handleLeave(car));
+    }
+    const home = this.seated("home");
+    if (home) send(home, { type: "device-revoked", id });
+    return true;
   }
 
   pairingStatus(id: string): PairingStatus {
@@ -129,7 +193,30 @@ export class SignalingRoom extends DurableObject<Env> {
     await this.handleLeave(ws);
   }
 
-  private applyJoin(effects: RoomEffect[], server: WebSocket, role: PeerRole, nowMs: number): void {
+  private seatedCarDeviceId(): string | null {
+    const car = this.seated("car");
+    return (car && this.attachment(car)?.deviceId) ?? null;
+  }
+
+  // Tells the home peer which registered device sits in the car seat (spec 11 §2.8).
+  private notifyCarDevice(): void {
+    const home = this.seated("home");
+    const car = this.seated("car");
+    const att = car && this.attachment(car);
+    if (!home || !att) return;
+    const record = att.deviceId ? this.devices.device(att.deviceId) : null;
+    const device: SignalCarDevice | null =
+      record === null ? null : { id: record.id, pinless: record.pinless, trust: att.trust ?? null };
+    send(home, { type: "car-device", device });
+  }
+
+  private applyJoin(
+    effects: RoomEffect[],
+    server: WebSocket,
+    role: PeerRole,
+    nowMs: number,
+    device: { deviceId: string | null; trust: string | null },
+  ): void {
     for (const effect of effects) {
       switch (effect.kind) {
         case "evict-seated": {
@@ -149,6 +236,8 @@ export class SignalingRoom extends DurableObject<Env> {
             role,
             joinedAtMs: nowMs,
             status: "seated",
+            deviceId: role === "car" ? device.deviceId : null,
+            trust: role === "car" ? device.trust : null,
           } satisfies Attachment);
           break;
         }

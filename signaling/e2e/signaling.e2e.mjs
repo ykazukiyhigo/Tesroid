@@ -1,4 +1,4 @@
-// Acceptance checks that need the real asset routing and two browsers (spec 11 AC-01, AC-18, AC-19, AC-25, AC-27, AC-28).
+// Acceptance checks that need the real asset routing and two browsers (spec 11 AC-01, AC-18, AC-19, AC-25, AC-27, AC-28, AC-36).
 // Run against `cf dev` or a deployed Worker:
 //   SIGNAL_BASE_URL=http://127.0.0.1:8797 E2E_PAIRING_TOKEN=... E2E_HOME_SECRET=... node e2e/signaling.e2e.mjs
 import assert from "node:assert/strict";
@@ -95,6 +95,51 @@ await check("仕様 11 AC-28 確認コードでの端末登録の通し", async 
     assert.ok(
       await car.locator('meta[name="tesroid-remote"]').count(),
       "car must land on the Tesroid client",
+    );
+  } finally {
+    await browser.close();
+  }
+});
+
+await check("仕様 11 AC-36 管理用スマホでの端末登録の通し", async () => {
+  const invited = await fetch(`${base}/pair/api/admin/invite`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${pairingToken}` },
+  });
+  assert.equal(invited.status, 201);
+  const { invite } = await invited.json();
+  const browser = await chromium.launch();
+  try {
+    const phone = await (await browser.newContext()).newPage();
+    await phone.goto(`${base}/pair/admin/#invite=${invite}`);
+    await phone.waitForFunction(
+      () =>
+        document
+          .querySelector('[data-testid="admin-notice"]')
+          ?.textContent?.includes("登録しました"),
+      null,
+      { timeout: 15000 },
+    );
+    assert.equal(new URL(phone.url()).hash, "", "the invite must not stay in the address bar");
+
+    const car = await (await browser.newContext()).newPage();
+    await car.goto(`${base}/`);
+    await car.waitForURL(/\/pair\/$/, { timeout: 15000 });
+    await car.waitForFunction(
+      () => /^\d{6}$/.test(document.querySelector('[data-testid="pair-code"]')?.textContent ?? ""),
+      null,
+      { timeout: 15000 },
+    );
+    const code = (await car.locator('[data-testid="pair-code"]').textContent()).trim();
+    const approve = phone.locator(`[data-testid="admin-approve"][data-code="${code}"]`);
+    await approve.waitFor({ timeout: 15000 });
+    await approve.click();
+    await car.waitForURL((url) => url.pathname === "/", { timeout: 20000 });
+    await car.locator("#app").waitFor({ state: "attached", timeout: 15000 });
+    await phone.waitForFunction(
+      () => document.querySelectorAll('[data-testid="admin-device"][data-kind="car"]').length > 0,
+      null,
+      { timeout: 10000 },
     );
   } finally {
     await browser.close();

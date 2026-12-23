@@ -59,6 +59,42 @@ export async function authenticatePrimaryPin(
     token = result.token;
   }
 
+  const outcome = establishPrimary(k, transport, token);
+  const device = transport.remoteDevice;
+  if (!outcome.ok || !device?.pinless) return outcome;
+  const deviceToken = await k.deps.auth.issueDeviceTrust(device.id);
+  return deviceToken === null ? outcome : { ...outcome, deviceToken };
+}
+
+// Spec: docs/specs/12-webrtc-transport.md#2.10
+export async function authenticatePrimaryDevice(
+  k: SessionAuthKernel,
+  transport: SessionTransportPort,
+): Promise<SessionAuthOutcome> {
+  const device = transport.remoteDevice;
+  const trusted =
+    k.deps.settings.getCurrent().isSetupCompleted &&
+    device?.pinless === true &&
+    device.trust !== null &&
+    (await k.deps.auth.verifyDeviceTrust(device.id, device.trust));
+  if (!trusted) {
+    return {
+      ok: false,
+      closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
+      reason: "DEVICE_NOT_TRUSTED",
+      remainingAttempts: null,
+    };
+  }
+  return establishPrimary(k, transport, k.deps.auth.issueToken("PRIMARY").token);
+}
+
+// Shared tail of a primary login once the credential is accepted (spec 02 §2.2).
+function establishPrimary(
+  k: SessionAuthKernel,
+  transport: SessionTransportPort,
+  issuedToken: string,
+): SessionAuthOutcome {
+  let token = issuedToken;
   // 継続判定はリロード猶予キャンセル前のセッション状態から行う（仕様 02 §2.2）。
   const continuationDecision = evaluateSessionContinuation({
     hasConnectedPrimaryAuthority: k.deps.registry.getPrimaryAuthority() !== null,

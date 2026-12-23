@@ -10,6 +10,7 @@ import {
   parsePeerSignal,
   type RpcResponse,
   SIGNAL_SUBPROTOCOL,
+  SignalCloseCode,
   type SignalServerMessage,
 } from "@tesroid/shared";
 import { type ClientClock, type ClientTimerHandle, createBrowserClock } from "../ports.js";
@@ -31,6 +32,7 @@ export interface RtcSessionDeps {
   readonly createPeerConnection?: (config: RTCConfiguration) => RTCPeerConnection;
   readonly clock?: ClientClock;
   readonly onRouteChange?: (route: TransportRoute | null) => void;
+  readonly onDeviceRevoked?: () => void;
 }
 
 export async function selectedRoute(pc: RTCPeerConnection): Promise<TransportRoute | null> {
@@ -58,6 +60,7 @@ export class RtcSession {
   private readonly createWebSocket: (url: string, protocols: string[]) => WebSocket;
   private readonly createPeerConnection: (config: RTCConfiguration) => RTCPeerConnection;
   private readonly onRouteChange: (route: TransportRoute | null) => void;
+  private readonly onDeviceRevoked: () => void;
   private signal: WebSocket | null = null;
   private pc: RTCPeerConnection | null = null;
   private rpcChannel: RTCDataChannel | null = null;
@@ -87,6 +90,7 @@ export class RtcSession {
     this.createPeerConnection =
       deps.createPeerConnection ?? ((config) => new RTCPeerConnection(config));
     this.onRouteChange = deps.onRouteChange ?? (() => {});
+    this.onDeviceRevoked = deps.onDeviceRevoked ?? (() => {});
   }
 
   connect(): void {
@@ -157,10 +161,15 @@ export class RtcSession {
       }
     };
     // The media path does not depend on signaling, so a healthy PeerConnection survives this.
-    ws.onclose = () => {
+    ws.onclose = (event) => {
       if (this.signal !== ws) return;
       this.signal = null;
       this.stopKeepalive();
+      if (event?.code === SignalCloseCode.DeviceRevoked) {
+        this.closePeer();
+        this.onDeviceRevoked();
+        return;
+      }
       this.scheduleReconnect();
     };
   }
@@ -213,6 +222,8 @@ export class RtcSession {
         return;
       }
       case "peer-absent":
+      case "car-device":
+      case "device-revoked":
         return;
     }
   }

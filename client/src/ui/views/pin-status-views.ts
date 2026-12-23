@@ -3,6 +3,7 @@ import type { AppRoute, AppState, AppStore } from "../../state/index.js";
 import { el, getDoc, touchButton } from "../dom.js";
 import { ICONS, svgSpan } from "../icons.js";
 import { showToast } from "../toast-view.js";
+import { rememberedLoginButton } from "./remembered-login-button.js";
 
 export class PinAndStatusViews {
   private readonly store: AppStore;
@@ -433,6 +434,8 @@ export class PinAndStatusViews {
         ),
       );
     }
+    const remembered = rememberedLoginButton(doc, this.store);
+    if (remembered !== null) actions.appendChild(remembered);
     shell.appendChild(actions);
 
     this.container?.replaceChildren(shell);

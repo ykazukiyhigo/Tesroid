@@ -12,7 +12,8 @@ import type { SpecialKey } from "./constants.js";
 export type AuthPayload =
   | { readonly kind: "PRIMARY_PIN"; readonly pin: string }
   | { readonly kind: "SECONDARY_PIN"; readonly pin: string }
-  | { readonly kind: "TOKEN"; readonly token: string };
+  | { readonly kind: "TOKEN"; readonly token: string }
+  | { readonly kind: "DEVICE" };
 
 export type ClientControlMessage =
   | { readonly type: "PING"; readonly clientTimestampMs: number }
@@ -45,6 +46,8 @@ export type ServerControlMessage =
       readonly streamEpoch: number;
       readonly settings: PublicAppSettings;
       readonly powerState: PowerState;
+      // Spec: docs/specs/12-webrtc-transport.md#2.10 — only after a PIN login from a remembered-capable car.
+      readonly deviceToken?: string;
     }
   | {
       readonly type: "AUTH_FAILED";

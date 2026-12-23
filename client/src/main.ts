@@ -13,6 +13,7 @@ import {
   ReconnectingWsClient,
   RtcSession,
 } from "./transport/index.js";
+import { BrowserRememberedDevice } from "./transport/webrtc/remembered-device.js";
 import {
   AppModalsView,
   HudBarView,
@@ -50,6 +51,8 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
       ? null
       : new RtcSession(remote, {
           onRouteChange: (route) => storeRef?.dispatch({ type: "SET_TRANSPORT_ROUTE", route }),
+          // Spec 11 §2.8: a revoked car goes back to the pairing page.
+          onDeviceRevoked: () => globalThis.location.replace("/"),
         });
   rtc?.connect();
   const rest = new FetchRestApiClient(
@@ -94,6 +97,15 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
     transport,
     playback,
     sessionStorage,
+    ...(remote !== null && remote.pairingToken === null
+      ? {
+          rememberedDevice: new BrowserRememberedDevice({
+            location: globalThis.location,
+            history: globalThis.history,
+            fetch: (input, init) => globalThis.fetch(input, init),
+          }),
+        }
+      : {}),
     telemetry,
     metrics,
     onSettingsUpdated: () => {

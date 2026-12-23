@@ -136,8 +136,22 @@ export class AppStore {
     return this.auth.loginSecondaryPin(pin);
   }
 
+  // Spec: docs/specs/12-webrtc-transport.md#2.10
+  canLoginWithoutPin(): boolean {
+    return this.deps.rememberedDevice !== undefined;
+  }
+
+  // Spec: docs/specs/12-webrtc-transport.md#2.10
+  loginRememberedDevice(): void {
+    this.deps.rememberedDevice?.setPaused(false);
+    this.dispatch({ type: "SET_ERROR_BANNER", message: null });
+    this.auth.loginRememberedDevice();
+  }
+
   // Spec: docs/specs/02-session-multidisplay.md#2.3
   disconnectExplicit(): void {
+    // Spec: docs/specs/12-webrtc-transport.md#2.10 — the reload must not log straight back in.
+    this.deps.rememberedDevice?.setPaused(true);
     this.auth.disconnectExplicit();
   }
 

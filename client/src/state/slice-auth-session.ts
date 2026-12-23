@@ -75,7 +75,18 @@ export class AuthSessionSlice {
       return;
     }
 
+    // Spec: docs/specs/12-webrtc-transport.md#2.10 — try the remembered car before asking for the PIN.
+    if (this.ctx.deps.rememberedDevice?.isPaused() === false) {
+      this.connectWithAuthPayload({ kind: "DEVICE" });
+      return;
+    }
+
     this.ctx.dispatch({ type: "SET_ROUTE", route: "PIN" });
+  }
+  // Spec: docs/specs/12-webrtc-transport.md#2.10
+  loginRememberedDevice(): void {
+    this.ctx.dispatch({ type: "SET_ROUTE", route: "CONNECTING" });
+    this.connectWithAuthPayload({ kind: "DEVICE" });
   }
   // Spec: docs/specs/01-auth-security.md#2.3
   async submitSetup(input: SetupRequestInput): Promise<boolean> {
@@ -343,6 +354,7 @@ export class AuthSessionSlice {
   handleAuthOk(message: AuthOkFrame): void {
     this.pendingAuth = { kind: "TOKEN", token: message.token };
     this.ctx.deps.sessionStorage.save({ token: message.token, role: message.role });
+    if (message.deviceToken) void this.ctx.deps.rememberedDevice?.remember(message.deviceToken);
     this.ctx.deps.rest.setToken(message.token);
     this.ctx.dispatch({ type: "SET_AUTHENTICATED", authenticated: true });
     this.ctx.dispatch({ type: "SET_ROLE", role: message.role });
@@ -390,6 +402,10 @@ export class AuthSessionSlice {
   handleAuthFailed(message: AuthFailedFrame): void {
     const failedKind = this.pendingAuth?.kind;
     this.pendingAuth = null;
+    if (failedKind === "DEVICE") {
+      this.returnToPin(); // not remembered (yet): no error banner (spec 12 §2.10)
+      return;
+    }
     if (message.remainingAttempts !== null) {
       this.ctx.dispatch({ type: "SET_PIN_ATTEMPTS", remainingAttempts: message.remainingAttempts });
     }

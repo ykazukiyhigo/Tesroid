@@ -122,6 +122,7 @@ function createTrackingSubsystems() {
     demoteAllStreamingToStandby: () => {},
     promoteStandbyToStreaming: () => {},
     authenticatePrimaryPin: notUsed,
+    authenticatePrimaryDevice: notUsed,
     authenticateSecondaryPin: notUsed,
     authenticateToken: notUsed,
     handleDisconnect: notUsed,

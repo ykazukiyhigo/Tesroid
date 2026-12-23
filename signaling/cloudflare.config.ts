@@ -9,6 +9,7 @@ declare const process: { env: Record<string, string | undefined> };
 
 const LOCAL_WORKER_NAME = "tesroid-signal-local";
 const PAIRING_CODE_TTL_MS = 5 * 60 * 1000;
+const ADMIN_INVITE_TTL_MS = 10 * 60 * 1000;
 const DNS_LABEL = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/;
 
 function workerDomains(): string[] {
@@ -49,6 +50,7 @@ export default defineConfig({
       TURN_API_BASE: bindings.text("https://rtc.live.cloudflare.com/v1/turn/keys"),
       STALE_PEER_MS: bindings.text(String(SIGNAL_STALE_PEER_MS)),
       PAIRING_CODE_TTL_MS: bindings.text(String(PAIRING_CODE_TTL_MS)),
+      ADMIN_INVITE_TTL_MS: bindings.text(String(ADMIN_INVITE_TTL_MS)),
       ASSETS: bindings.assets(),
       LIMITER: bindings.rateLimit({
         namespace: "4101",

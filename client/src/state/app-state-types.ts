@@ -19,6 +19,7 @@ import type {
   WsConnectionStatus,
   WsTransportPort,
 } from "../transport/ports.js";
+import type { RememberedDevicePort } from "../transport/webrtc/remembered-device.js";
 import type { TabSessionStoragePort } from "./session-storage.js";
 
 export type AppRoute =
@@ -163,6 +164,8 @@ export interface AppStoreDeps {
   readonly onReload?: () => void;
   readonly onSettingsUpdated?: (settings: PublicAppSettings) => void;
   readonly onPrimaryAuthorityActivated?: () => void;
+  // Spec: docs/specs/12-webrtc-transport.md#2.10 — present only when the signaling Worker served the page.
+  readonly rememberedDevice?: RememberedDevicePort;
 }
 
 export const HUD_AUTO_DIM_MS = 4_000;

@@ -23,7 +23,16 @@ export type SignalServerMessage =
   | { type: "signal"; data: unknown }
   | { type: "peer-absent" }
   | { type: "turn"; iceServers: SignalIceServer[]; expiresAt: number }
-  | { type: "turn-unavailable" };
+  | { type: "turn-unavailable" }
+  | { type: "car-device"; device: SignalCarDevice | null }
+  | { type: "device-revoked"; id: string };
+
+// Spec: docs/specs/11-webrtc-signaling.md#2.8
+export interface SignalCarDevice {
+  id: string;
+  pinless: boolean;
+  trust: string | null;
+}
 
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
 

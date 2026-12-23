@@ -1,4 +1,4 @@
-// Builds the Worker's static assets: the Tesroid client at "/", the pairing page at "/pair/"
+// Builds the Worker's static assets: the Tesroid client at "/", the pairing page at "/pair/", the admin page at "/pair/admin/"
 // and the check page at "/signal-check/".
 // Run the client build first (`npm run build` at the repository root).
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -15,10 +15,11 @@ if (!existsSync(join(clientDist, "index.html"))) {
 }
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, "signal-check"), { recursive: true });
-mkdirSync(join(out, "pair"), { recursive: true });
+mkdirSync(join(out, "pair", "admin"), { recursive: true });
 cpSync(clientDist, out, { recursive: true });
 cpSync(join(here, "signal-check", "index.html"), join(out, "signal-check", "index.html"));
 cpSync(join(here, "pair", "index.html"), join(out, "pair", "index.html"));
+cpSync(join(here, "pair", "admin", "index.html"), join(out, "pair", "admin", "index.html"));
 
 // The marker tells the client it was served by the Worker: signal on the same origin, authenticate by cookie.
 const indexPath = join(out, "index.html");

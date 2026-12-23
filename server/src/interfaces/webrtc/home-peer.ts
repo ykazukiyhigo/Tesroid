@@ -6,6 +6,7 @@ import {
   type SignalIceServer,
   type SignalServerMessage,
 } from "@tesroid/shared";
+import type { RemoteDevice } from "../../domains/session/ports.js";
 import {
   attachMediaChannel,
   attachRpcChannel,
@@ -64,6 +65,8 @@ export interface HomePeerDeps {
   readonly rpc: RpcHandler;
   readonly log: (phase: string, fields?: Readonly<Record<string, string | number>>) => void;
   readonly timers?: HomePeerTimers;
+  // Spec: docs/specs/12-webrtc-transport.md#2.10
+  readonly onDeviceRevoked?: (deviceId: string) => void;
 }
 
 const STUN_ONLY: readonly string[] = ["stun:stun.cloudflare.com:3478"];
@@ -115,7 +118,9 @@ export class HomePeer {
     pc: ServerPeerConnection;
     closeMedia: Set<() => void>;
     remoteSet: boolean;
+    device: RemoteDevice | null;
   } | null = null;
+  private carDevice: RemoteDevice | null = null;
   private pendingCandidates: { candidate: string; mid: string }[] = [];
   private reconnectDelayMs = RECONNECT_MIN_MS;
   private reconnectTimer: unknown = null;
@@ -190,7 +195,24 @@ export class HomePeer {
         this.iceServers = STUN_ONLY;
         return;
       case "peer":
-        if (message.state === "left") this.closePeer();
+        if (message.state === "left") {
+          this.carDevice = null;
+          this.closePeer();
+        }
+        return;
+      case "car-device":
+        this.carDevice = message.device;
+        // A pinless change applies to media channels opened later on the same connection.
+        if (this.peer && this.peer.device?.id === message.device?.id) {
+          this.peer.device = message.device;
+        }
+        return;
+      case "device-revoked":
+        this.deps.onDeviceRevoked?.(message.id);
+        if (this.carDevice?.id === message.id || this.peer?.device?.id === message.id) {
+          this.carDevice = null;
+          this.closePeer();
+        }
         return;
       case "signal": {
         const signal = parsePeerSignal(message.data);
@@ -216,7 +238,12 @@ export class HomePeer {
   private acceptOffer(sdp: string): void {
     this.closePeer();
     const pc = this.deps.createPeerConnection(this.iceServers);
-    const peer = { pc, closeMedia: new Set<() => void>(), remoteSet: false };
+    const peer = {
+      pc,
+      closeMedia: new Set<() => void>(),
+      remoteSet: false,
+      device: this.carDevice,
+    };
     this.peer = peer;
     pc.onLocalDescription((localSdp, type) => {
       this.link?.send({ type: "signal", data: { sdp: { type, sdp: localSdp } } });
@@ -255,7 +282,13 @@ export class HomePeer {
     }
     if (label.startsWith(DATACHANNEL_MEDIA_LABEL_PREFIX)) {
       this.mediaSeq += 1;
-      const finish = attachMediaChannel(`rtc-${this.mediaSeq}`, channel, this.deps.sink, onError);
+      const finish = attachMediaChannel(
+        `rtc-${this.mediaSeq}`,
+        channel,
+        this.deps.sink,
+        onError,
+        peer.device,
+      );
       peer.closeMedia.add(finish);
       return;
     }

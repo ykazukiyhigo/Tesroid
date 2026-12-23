@@ -127,6 +127,11 @@ export class FakeSignalingHub {
     };
   };
 
+  // Delivers a Worker message to the home peer, e.g. car-device (spec 11 §2.8).
+  deliver(message: SignalServerMessage): void {
+    this.toHome(message);
+  }
+
   openCarChannel(label: string): CarChannel {
     return new CarChannel(this.car.createDataChannel(label));
   }

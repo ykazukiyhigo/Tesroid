@@ -62,6 +62,34 @@
 - `/ws` で `Sec-WebSocket-Protocol` が `tesroid-signal.v1` だけのときは、登録 Cookie で車載ピアとして認証する。
 - `/pair/api/*` と `/ws` の試行は、§2.2 と同じレート制限で数える。
 
+
+### 2.7 管理用スマホ（端末の承認・一覧・解除）
+
+- 端末の承認と管理は、管理用スマホから行う。車載ブラウザでの操作は、短い URL を開くことと PIN の初回入力だけにする。
+- 端末には種別（`car` / `admin`）、名前（1〜32 文字）、PIN 省略の可否（`pinless`）、登録日時、最終利用日時を持たせる。§2.6 の `register` と `approve` で登録した端末は `car`、名前は空、`pinless` は真とする。
+- `POST /pair/api/admin/invite`: `Authorization: Bearer <PAIRING_TOKEN>`。管理用スマホの招待コード（256 ビット乱数の base64url）を発行する。有効期限は 10 分（`ADMIN_INVITE_TTL_MS`）で、1 回だけ使える。同時に有効な招待は 5 件まで。インストーラは、これを `https://<ホスト>/pair/admin/#invite=<招待コード>` の QR コードにして表示する（Plan 009 Phase 4）。
+- `/pair/admin/` は管理画面（Static Assets）。URL フラグメントの `invite` を読み、`POST /pair/api/admin/enroll`（本文 `{"invite":"…"}`）へ送る。
+  - 有効な招待なら、招待を消し、`admin` 端末を登録して、管理 Cookie を発行する（`201`）。無効・使用済み・期限切れは `404`。
+  - 管理 Cookie: 名前 `tesroid_admin`、値 `<端末 ID>.<署名>`（署名 = `base64url(HMAC-SHA256(PAIRING_TOKEN, "admin:" + 端末 ID))`）。属性は `Path=/pair/; HttpOnly; Secure; SameSite=Strict; Max-Age=34560000`。
+  - 登録 Cookie（`tesroid_device`）とは別物で、管理 Cookie では `/` のクライアントも `/ws` も使えない。
+- 管理 API（`/pair/api/admin/*`、`invite` と `enroll` を除く）は、署名が正しく、一覧に `admin` として登録された管理 Cookie を求める。なければ `401`。
+  - `GET /pair/api/admin/state`: `{"pending":[{id,code,hint,expiresAt}],"devices":[{id,kind,name,createdAt,lastSeen,pinless,current}]}`。`hint` は登録要求の User-Agent に `Tesla/` があれば `Tesla`、なければ `ブラウザ`。`current` は要求元の端末なら真。応答で管理 Cookie の期限を延ばす。
+  - `POST /pair/api/admin/approve`: 本文 `{"id":"<要求 ID>","name":"…","pinless":true|false}`。有効な要求なら、指定の名前と `pinless` で `car` 端末を登録し、要求を承認済みにする（`200`）。なければ `404`。
+  - `POST /pair/api/admin/update`: 本文 `{"id":"<端末 ID>","name"?:"…","pinless"?:true|false}`。`car` 端末の名前と `pinless` を変える（`200`）。なければ `404`。
+  - `POST /pair/api/admin/revoke`: 本文 `{"id":"<端末 ID>"}`。端末を一覧から消す（`200`）。なければ `404`。管理用スマホ自身も消せる。
+- 管理画面は、登録待ちの要求を確認コードつきで並べ、「承認」で承認する。管理者は車の画面と数字が同じか確かめてから押す（同時にほかの要求があっても取り違えないため）。
+- 管理画面はホーム画面に追加して使う。iOS の「ホーム画面に追加」で独立アプリとして開くと Safari と Cookie が分かれるため、`apple-mobile-web-app-capable` や `display: standalone` は宣言しない。
+- `enroll` と管理 API の `POST` は、§2.2 と同じレート制限で数える（数秒ごとに読む `state` は数えない）。
+
+### 2.8 端末情報の自宅への通知
+
+- 登録 Cookie で着席した車載ピアについて、部屋は自宅ピアへ `{"type":"car-device","device":{"id":<端末 ID>,"pinless":<真偽>,"trust":<記憶トークン>|null}}` を送る。トークンで着席した車載ピアなら `device` は `null`。
+  - 送る時: 車載ピアの着席時に自宅ピアが在席しているとき（`peer joined` の直後）、自宅ピアの着席時に車載ピアが在席しているとき（`welcome` の直後）、在席中の車載ピアの `pinless` を変えたとき。
+- 記憶トークンは自宅が発行し（仕様 12 §2.10）、Worker は中身を検証しない。
+  - `POST /pair/api/trust`: 本文 `{"token":"<64 桁の 16 進>"}`。有効な登録 Cookie を持つ端末だけが使える（なければ `401`）。Cookie `tesroid_trust=<トークン>; Path=/ws; HttpOnly; Secure; SameSite=Strict; Max-Age=34560000` を発行する（`204`）。
+  - Worker は `/ws` の Cookie 認証時に `tesroid_trust` を読み、形式が正しければ `trust` として部屋へ渡す。
+- 端末を解除したとき、その端末が車載席に座っていれば close コード `4401` で閉じ、自宅ピアへ `{"type":"device-revoked","id":<端末 ID>}` を送る。
+
 ---
 
 ## 3. 非機能要件・制約条件
@@ -200,7 +228,41 @@
   - **When** 車役で `/` を開いて表示されたコードを、承認役で入力して承認する
   - **Then** 車役が自動で `/` に戻り、Tesroid クライアントが表示される。
 
+- **AC-29 (管理用スマホの招待にはトークンが必要)**:
+  - **Given** Worker
+  - **When** トークンなし、または誤ったトークンで `POST /pair/api/admin/invite` を要求する
+  - **Then** `401` が返る。正しいトークンなら `201` で招待コードが返る。
+- **AC-30 (招待による管理用スマホの登録は 1 回だけ)**:
+  - **Given** 発行済みの招待コード
+  - **When** その招待で `POST /pair/api/admin/enroll` を 2 回要求する
+  - **Then** 1 回目は `201` と `Path=/pair/` の管理 Cookie、2 回目は `404` が返る。
+- **AC-31 (管理 API には管理 Cookie が必要)**:
+  - **Given** 管理 Cookie のない端末と、登録 Cookie だけを持つ端末
+  - **When** `GET /pair/api/admin/state` を要求する
+  - **Then** どちらも `401` が返る。管理 Cookie を持つ端末なら `200` が返る。
+- **AC-32 (管理画面での登録待ちの承認)**:
+  - **Given** 管理 Cookie を持つ端末と、Tesla の User-Agent で発行された確認コード
+  - **When** `state` を要求し、その要求 ID を名前と `pinless: false` を付けて `approve` する
+  - **Then** `state` の `pending` に同じコードと `hint: "Tesla"` が並び、承認後は `status` が `approved` になり、`devices` に指定した名前と `pinless: false` の `car` 端末が並ぶ。
+- **AC-33 (端末の解除)**:
+  - **Given** 車載席に着席中の登録済み端末と、在席中の自宅ピア
+  - **When** 管理 API でその端末を `revoke` する
+  - **Then** 車載ピアが `4401` で閉じられ、自宅ピアが `device-revoked` を受け取り、その Cookie での `GET /` は `/pair/` へ転送される。
+- **AC-34 (端末情報の自宅への通知)**:
+  - **Given** 記憶トークン Cookie を持つ登録済み端末
+  - **When** 自宅ピアの在席中に車載ピアとして着席し、続けて管理 API で `pinless` を偽にする
+  - **Then** 自宅ピアが、その端末 ID・`pinless: true`・記憶トークンを含む `car-device` を受け取り、続けて `pinless: false` の `car-device` を受け取る。自宅ピアがあとから着席した場合も `car-device` を受け取る。
+- **AC-35 (記憶トークン Cookie の発行)**:
+  - **Given** 登録 Cookie を持つ端末と持たない端末
+  - **When** `POST /pair/api/trust` を要求する
+  - **Then** 持つ端末には `Path=/ws` の `tesroid_trust` Cookie が発行され（`204`）、持たない端末は `401` になる。
+- **AC-36 (管理用スマホでの端末登録の通し)**:
+  - **Given** 未登録の車役ブラウザと、招待 URL を開いて登録した管理役ブラウザ
+  - **When** 車役で `/` を開き、管理役の一覧に出た同じコードの要求を「承認」する
+  - **Then** 車役が自動で `/` に戻り、Tesroid クライアントが表示される。
+
 ## 6. 要確認事項
 
 - 指示書は自宅ピアの認証を「HMAC チャレンジ」としている。本仕様は、Worker 入口で状態を持たずに検証できる時刻付き HMAC（§2.2）とする。チャレンジ往復のために、認証前の接続を部屋に入れずに済むようにするため。
 - ペアリングトークンの再発行手順とインストーラでの生成は Plan 009 Phase 4 で定める。
+- §2.6 の `approve`（トークンでの承認）と `register` は、管理用スマホのない検証環境とインストーラのために残す。

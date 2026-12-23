@@ -10,4 +10,5 @@ export const SignalCloseCode = {
   MessageTooBig: 1009,
   SeatOccupied: 4409,
   Replaced: 4410,
+  DeviceRevoked: 4401,
 } as const;

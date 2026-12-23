@@ -10,7 +10,11 @@ import {
   type RpcResponse,
   type WsCloseCode,
 } from "@tesroid/shared";
-import type { SessionConnectionId, SessionTransportPort } from "../../domains/session/ports.js";
+import type {
+  RemoteDevice,
+  SessionConnectionId,
+  SessionTransportPort,
+} from "../../domains/session/ports.js";
 
 export interface ServerDataChannel {
   sendMessageBinary(data: Uint8Array): boolean;
@@ -45,6 +49,7 @@ export class DataChannelTransportAdapter implements SessionTransportPort {
     readonly id: SessionConnectionId,
     private readonly channel: ServerDataChannel,
     private readonly onLocalClose: (code: number) => void = () => {},
+    readonly remoteDevice: RemoteDevice | null = null,
   ) {}
 
   sendBinary(data: Uint8Array): void {
@@ -69,6 +74,7 @@ export function attachMediaChannel(
   channel: ServerDataChannel,
   sink: WsSessionSink,
   onError: (phase: string, error: unknown) => void,
+  remoteDevice: RemoteDevice | null = null,
 ): () => void {
   const reassembler = new DataChannelReassembler();
   let closeCode: number = DATACHANNEL_ABNORMAL_CLOSE_CODE;
@@ -82,9 +88,14 @@ export function attachMediaChannel(
   };
 
   sink.handleWsOpen(
-    new DataChannelTransportAdapter(id, channel, (code) => {
-      closeCode = code;
-    }),
+    new DataChannelTransportAdapter(
+      id,
+      channel,
+      (code) => {
+        closeCode = code;
+      },
+      remoteDevice,
+    ),
   );
   channel.onMessage((message) => {
     const bytes = toBytes(message);

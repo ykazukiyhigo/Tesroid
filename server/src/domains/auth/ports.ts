@@ -57,6 +57,9 @@ export interface AuthServicePort {
   issueToken(role: SessionRole): TokenRecord;
   revokeToken(token: string): void;
   revokeAllTokens(): void;
+  issueDeviceTrust(deviceId: string): Promise<string | null>;
+  verifyDeviceTrust(deviceId: string, token: string): Promise<boolean>;
+  revokeDeviceTrust(deviceId: string): Promise<void>;
   resetLockout(): Promise<void>;
   startTokenSweep(): void;
   stopTokenSweep(): void;

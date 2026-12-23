@@ -232,6 +232,21 @@ try {
   await check("AC-12d", "/api や Tesroid への WebSocket を直接呼んでいない（すべて WebRTC 経由）", async () => {
     assert.deepEqual(directCalls, []);
   });
+
+  if (!SIGNAL_URL) {
+    // A new tab has no tab session, so only the remembered-device path can skip the PIN screen.
+    await check("AC-26", "記憶済みの車は新しいタブでも PIN なしで映像が出る", async () => {
+      await page.close();
+      const again = await context.newPage();
+      await again.goto(`${CLIENT_BASE}/${RELAY ? "#relay=1" : ""}`, { waitUntil: "domcontentloaded" });
+      await again
+        .locator('[data-testid="hud-settings-btn"]')
+        .waitFor({ state: "visible", timeout: 60_000 });
+      assert.equal(await again.locator('[data-testid="route-pin"]').count(), 0);
+      await waitUntil(async () => (await canvasSample(again))?.painted, "a painted canvas", 60_000);
+      await again.screenshot({ path: path.join(SCREENSHOT_DIR, "remembered.png") });
+    });
+  }
 } catch {
   exitCode = 1;
 } finally {

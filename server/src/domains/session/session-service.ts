@@ -21,6 +21,7 @@ import type {
 } from "./ports.js";
 import type { SessionAuthKernel } from "./session-auth-kernel.js";
 import {
+  authenticatePrimaryDevice,
   authenticatePrimaryPin,
   authenticateSecondaryPin,
   authenticateToken,
@@ -73,6 +74,11 @@ export class SessionService implements SessionServicePort {
     pin: string,
   ): Promise<SessionAuthOutcome> {
     return authenticatePrimaryPin(this.kernel, transport, pin);
+  }
+
+  // Spec: docs/specs/12-webrtc-transport.md#2.10
+  authenticatePrimaryDevice(transport: SessionTransportPort): Promise<SessionAuthOutcome> {
+    return authenticatePrimaryDevice(this.kernel, transport);
   }
 
   authenticateSecondaryPin(

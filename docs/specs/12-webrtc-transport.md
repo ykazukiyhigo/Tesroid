@@ -84,6 +84,23 @@
 
 ---
 
+### 2.10 記憶済み端末の PIN 省略
+
+- 仕様 01 §2.1 の PIN 認証に、シグナリング Worker で登録した車載端末だけが使う経路を足す。PIN 省略には、Worker の登録 Cookie（仕様 11 §2.6）と、自宅が発行した記憶トークンの両方が要る。
+- 自宅ピアは、仕様 11 §2.8 の `car-device` で受け取った端末情報を覚える。`peer left` と `device-revoked` で忘れる。その後に開いた `tesroid-media` の接続は、開いた時点の端末情報を持つ。
+- **発行（サーバー）**: `pinless` が真の端末情報を持つ接続で、プライマリの PIN 認証（`PRIMARY_PIN`）に成功したら、32 バイト乱数（64 桁の 16 進）の記憶トークンを発行し、`AUTH_OK` の `deviceToken` で返す。
+  - 永続ボリュームの `trusted-devices.json` に、端末 ID ごとに 1 件、トークンの SHA-256 だけを保存する。同じ端末に再発行したら置き換える。
+- **認証（サーバー）**: 認証フレーム `DEVICE:` を受けたら、次をすべて満たすときだけプライマリの PIN 認証の成功と同じに扱う。
+  - セットアップが完了している
+  - 接続の端末情報が `pinless` 真で、`trust` が保存済みのトークンと一致する（比較は定数時間）
+  - 満たさなければ `AUTH_FAILED { reason: "DEVICE_NOT_TRUSTED", remainingAttempts: null }` を返す。PIN の連続失敗回数は増やさない。
+- **失効（サーバー）**: PIN の変更（仕様 01 §2.1）と保存データの完全リセット（仕様 01 §2.4）で全件を消す。`device-revoked` を受けたら、その端末の 1 件を消す。
+- **クライアント**: 次は、Worker 配信の印（§2.7）があるときだけ行う。
+  - `AUTH_OK` に `deviceToken` があれば、同じオリジンの `POST /pair/api/trust` へ送り、Cookie にしてもらう（仕様 11 §2.8）。トークンは `localStorage` / `sessionStorage` に保存しない（AGENTS.md §4-3）。
+  - 起動時、タブ内のセッションがなく、URL フラグメントに `paused=1` がなければ、PIN 画面の前に `DEVICE:` で認証する。`AUTH_FAILED` なら、エラー表示なしで PIN 画面に戻る。
+  - PIN 画面に「PIN なしで接続」ボタンを出す。押すと `paused` を外して `DEVICE:` で認証する。
+  - 明示的な切断（仕様 02 §2.3）では、フラグメントに `paused=1` を付けてから再読み込みする。切断した直後に自動でつなぎ直さないため。
+
 ## 3. 非機能要件・制約条件
 
 - 自宅側の WebRTC 実装は node-datachannel（libdatachannel、MPL-2.0）。2 Mbps 送信時の CPU 使用率は 2.6%（同一ホストのループバックで実測。werift は 4.9%）。
@@ -200,6 +217,35 @@
   - **Given** WebRTC 経路を有効にした Tesroid と、`signal` と `pair` 付きで開いた PC ブラウザ
   - **When** PIN で認証して視聴する
   - **Then** 映像が描画され、タップ操作がリモートのブラウザに届く。
+
+- **AC-25 (記憶トークンの発行)**:
+  - **Given** `pinless` 真の端末情報を持つ接続と、端末情報のない接続
+  - **When** それぞれ正しい PIN でプライマリ認証する
+  - **Then** 前者の `AUTH_OK` には 64 桁の 16 進の `deviceToken` があり、`trusted-devices.json` にはその SHA-256 だけが残る。後者の `AUTH_OK` には `deviceToken` がない。
+- **AC-26 (記憶済み端末の PIN 省略)**:
+  - **Given** 記憶トークンを発行済みの端末
+  - **When** そのトークンを `trust` に持つ端末情報の接続で `DEVICE:` を送る
+  - **Then** PIN なしでプライマリの `AUTH_OK` を受け取る。
+- **AC-27 (記憶済み端末として扱わない場合)**:
+  - **Given** 記憶トークンを発行済みの端末
+  - **When** `pinless` 偽、誤った `trust`、端末情報なしのそれぞれの接続で `DEVICE:` を送る
+  - **Then** どれも `AUTH_FAILED { reason: "DEVICE_NOT_TRUSTED", remainingAttempts: null }` になり、PIN の連続失敗回数は増えない。
+- **AC-28 (記憶トークンの失効)**:
+  - **Given** 記憶トークンを発行済みの 2 台の端末
+  - **When** 自宅ピアが 1 台目の `device-revoked` を受け取り、続けて PIN を変更する
+  - **Then** 1 台目は `device-revoked` の直後から、2 台目は PIN 変更の直後から、`DEVICE:` が `DEVICE_NOT_TRUSTED` になる。
+- **AC-29 (クライアントの PIN 省略の試行)**:
+  - **Given** Worker 配信の印があり、タブ内のセッションがないページ
+  - **When** クライアントが起動する
+  - **Then** PIN 画面の前に `DEVICE:` で認証し、`AUTH_FAILED` ならエラー表示なしで PIN 画面になる。フラグメントに `paused=1` があれば `DEVICE:` を送らずに PIN 画面になる。
+- **AC-30 (記憶トークンの Cookie 化)**:
+  - **Given** Worker 配信の印があるページ
+  - **When** `deviceToken` 付きの `AUTH_OK` を受け取る
+  - **Then** `POST /pair/api/trust` にそのトークンを送り、`localStorage` と `sessionStorage` には保存しない。
+- **AC-31 (切断直後の自動接続の抑止)**:
+  - **Given** Worker 配信の印があり、認証済みのページ
+  - **When** 明示的に切断する
+  - **Then** URL フラグメントに `paused=1` が付いてから再読み込みされる。
 
 ## 6. 要確認事項
 

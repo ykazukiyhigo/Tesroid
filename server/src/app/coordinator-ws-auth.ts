@@ -61,6 +61,9 @@ export async function handleWsAuthMessage(
           authPayload.token,
           pipelineRunning,
         );
+        break;
+      case "DEVICE":
+        outcome = await deps.session.authenticatePrimaryDevice(transport);
     }
 
     if (!outcome.ok) {
@@ -131,6 +134,7 @@ export async function handleWsAuthMessage(
         token: outcome.session.token,
         settings: toPublicSettings(deps.settings.getCurrent()),
         powerState: currentPowerState,
+        ...(outcome.deviceToken === undefined ? {} : { deviceToken: outcome.deviceToken }),
       }),
     );
 

@@ -77,6 +77,9 @@ export function startWebRtcGateway(
     sink: container.coordinator,
     rpc: createInjectRpcHandler(app),
     log: (phase, fields) => container.logger.info("webrtc_lifecycle", { phase, ...fields }),
+    onDeviceRevoked: (deviceId) => {
+      container.auth.revokeDeviceTrust(deviceId).catch(() => undefined);
+    },
   });
   peer.start();
   return {

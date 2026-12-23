@@ -4,6 +4,7 @@ import {
   AuthService,
   BcryptPasswordHasher,
   CryptoTokenGenerator,
+  DeviceTrustStore,
   LockoutManager,
   SessionTokenStore,
 } from "../domains/auth/index.js";
@@ -193,6 +194,12 @@ export function createAppContainer(
     },
   };
 
+  const deviceTrust = new DeviceTrustStore({
+    clock,
+    store: jsonStore,
+    filePath: path.join(env.dataDir, "trusted-devices.json"),
+  });
+
   const auth = new AuthService({
     clock,
     settings,
@@ -200,6 +207,7 @@ export function createAppContainer(
     tokenStore,
     lockout,
     shutdownHandler,
+    deviceTrust,
   });
 
   let powerRef: PowerControllerPort | undefined;

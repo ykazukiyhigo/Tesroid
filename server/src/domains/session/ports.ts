@@ -8,8 +8,16 @@ import type { PowerSessionPort } from "../power/ports.js";
 
 export type SessionConnectionId = string;
 
+// Spec: docs/specs/12-webrtc-transport.md#2.10 — the registered car behind a WebRTC connection.
+export interface RemoteDevice {
+  readonly id: string;
+  readonly pinless: boolean;
+  readonly trust: string | null;
+}
+
 export interface SessionTransportPort {
   readonly id: SessionConnectionId;
+  readonly remoteDevice?: RemoteDevice | null;
   sendBinary(data: Uint8Array): void;
   getBufferedAmount(): number;
   close(code: WsCloseCode, reason?: string): void;
@@ -32,6 +40,8 @@ export type SessionAuthOutcome =
       readonly requiresDualEncoderReset: boolean;
       // 仕様 02 §2.2 の一時切断中のセッション継続引き継ぎが成立したことを表す（配信側の resume supply 判定にのみ用いる）。
       readonly sessionContinued?: boolean;
+      // Spec: docs/specs/12-webrtc-transport.md#2.10
+      readonly deviceToken?: string;
     }
   | {
       readonly ok: false;
@@ -49,6 +59,7 @@ export interface PrimaryDisconnectOutcome {
 
 export interface SessionServicePort extends PowerSessionPort {
   authenticatePrimaryPin(transport: SessionTransportPort, pin: string): Promise<SessionAuthOutcome>;
+  authenticatePrimaryDevice(transport: SessionTransportPort): Promise<SessionAuthOutcome>;
   authenticateSecondaryPin(
     transport: SessionTransportPort,
     pin: string,

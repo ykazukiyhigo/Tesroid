@@ -29,7 +29,8 @@ export function encodeAuthFrame(payload: AuthPayload): Uint8Array {
       if (
         payload.pin.length === 0 ||
         payload.pin.startsWith(AUTH_PREFIX.TOKEN) ||
-        payload.pin.startsWith(AUTH_PREFIX.SECONDARY)
+        payload.pin.startsWith(AUTH_PREFIX.SECONDARY) ||
+        payload.pin.startsWith(AUTH_PREFIX.DEVICE)
       ) {
         throw new ProtocolError("INVALID_BINARY_FRAME", "Invalid PRIMARY_PIN auth payload");
       }
@@ -46,6 +47,9 @@ export function encodeAuthFrame(payload: AuthPayload): Uint8Array {
         throw new ProtocolError("INVALID_BINARY_FRAME", "Empty TOKEN auth payload");
       }
       raw = `${AUTH_PREFIX.TOKEN}${payload.token}`;
+      break;
+    case "DEVICE":
+      raw = AUTH_PREFIX.DEVICE;
       break;
   }
   return encodeChannelText(CHANNEL_ID.AUTH, raw);
@@ -69,6 +73,9 @@ export function decodeAuthFrame(buffer: Uint8Array): AuthPayload {
       throw new ProtocolError("INVALID_BINARY_FRAME", "Empty token in auth frame");
     }
     return { kind: "TOKEN", token };
+  }
+  if (text === AUTH_PREFIX.DEVICE) {
+    return { kind: "DEVICE" };
   }
   if (text.startsWith(AUTH_PREFIX.SECONDARY)) {
     const pin = text.slice(AUTH_PREFIX.SECONDARY.length);

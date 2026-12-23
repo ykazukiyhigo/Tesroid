@@ -84,6 +84,8 @@ export const PROTOCOL_TIMING = {
 export const AUTH_PREFIX = {
   TOKEN: "TOKEN:",
   SECONDARY: "SECONDARY:",
+  // Spec: docs/specs/12-webrtc-transport.md#2.10 — a remembered car, authenticated without a PIN.
+  DEVICE: "DEVICE:",
 } as const;
 
 export const SPECIAL_KEYS = [
