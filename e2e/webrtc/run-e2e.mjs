@@ -13,6 +13,8 @@ import { chromium } from "playwright-core";
 const TESROID_URL = process.env.E2E_TESROID_URL ?? "http://127.0.0.1:18090";
 const CLIENT_BASE = process.env.E2E_CLIENT_BASE ?? TESROID_URL;
 const TOUCH_URL = process.env.E2E_TOUCH_URL ?? "http://127.0.0.1:18091";
+// The address the remote Chrome uses for the touch page (a host-network run has no touch.test alias).
+const TOUCH_PAGE = process.env.E2E_TOUCH_PAGE ?? "http://touch.test/";
 const SIGNAL_URL = process.env.E2E_SIGNAL_URL ?? "";
 const PAIRING_TOKEN = process.env.E2E_PAIRING_TOKEN;
 const RELAY = process.env.E2E_RELAY === "1";
@@ -182,7 +184,7 @@ try {
     await tap(page.locator('[data-testid="hud-settings-btn"]'));
     await page.locator('[data-testid="settings-modal"]').waitFor({ state: "visible", timeout: 15_000 });
     await tap(page.locator('[data-settings-tab="browser"]'));
-    await page.locator('[data-testid="settings-direct-url-input"]').fill("http://touch.test/");
+    await page.locator('[data-testid="settings-direct-url-input"]').fill(TOUCH_PAGE);
     // Right after setup the remote Chrome may not have attached CDP yet, and navigation is dropped by design.
     await waitUntil(
       async () => {

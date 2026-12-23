@@ -43,4 +43,4 @@ http
     res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
     res.end(PAGE);
   })
-  .listen(80);
+  .listen(Number(process.env.PORT ?? 80));
