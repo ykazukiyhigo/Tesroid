@@ -59,9 +59,13 @@ tool() {
   (cd signaling && env UID="$(id -u)" GID="$(id -g)" docker compose run --rm "${tty[@]}" tool "$@") 2> >(grep -v -E '^ ?Container ' >&2)
 }
 
+# A cache directory owned by the user (a named volume would be root-owned).
+NPM_CACHE="${XDG_CACHE_HOME:-${HOME}/.cache}/tesroid-installer-npm"
+
 node22() {
+  mkdir -p "${NPM_CACHE}"
   docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e npm_config_cache=/npm-cache \
-    -v tesroid-installer-npm:/npm-cache -v "${ROOT}:/repo" -w /repo node:22-bookworm "$@"
+    -v "${NPM_CACHE}:/npm-cache" -v "${ROOT}:/repo" -w /repo node:22-bookworm "$@"
 }
 
 env_value() {
