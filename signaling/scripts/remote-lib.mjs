@@ -106,9 +106,10 @@ export function parseTurnKey(json) {
   const value = typeof json === "string" ? JSON.parse(json) : json;
   const result = value?.result ?? value;
   const uid = result?.uid;
-  const key = result?.key;
+  // The API calls the key "secret" (2026-12); older documents call it "key".
+  const key = result?.secret ?? result?.key;
   if (typeof uid !== "string" || uid === "" || typeof key !== "string" || key === "") {
-    throw new Error("TURN キーの作成結果に uid と key がありません。");
+    throw new Error("TURN キーの作成結果に uid と secret がありません。");
   }
   return { uid, key };
 }

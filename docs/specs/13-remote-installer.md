@@ -34,7 +34,7 @@
 
 ### 2.5 TURN キー
 
-- `TURN_KEY_ID` がなければ `cf realtime turn keys create --name <Worker 名>` で作り、応答の `uid` と `key` を保存する。
+- `TURN_KEY_ID` がなければ `cf realtime turn keys create --name <Worker 名>` で作り、応答の `uid` と `secret`（鍵。古い文書では `key`）を保存する。
 - あれば `cf realtime turn keys get <ID>` で存在を確かめる。見つからない（削除済み）ときは作り直す。
 - 作成に失敗したら（支払い方法の登録を求められた場合を含む）、理由を表示して止まる。インストーラは課金に関わる操作をしない。
 
@@ -107,7 +107,7 @@
 - **AC-05 (TURN キー作成の応答の読み取り)**:
   - **Given** `cf realtime turn keys create` の JSON 応答（`result` で包まれたものと包まれていないもの）
   - **When** 読み取る
-  - **Then** `uid` と `key` が取り出せる。どちらかが欠けていればエラーになる。
+  - **Then** `uid` と鍵（`secret`、古い形式では `key`）が取り出せる。どちらかが欠けていればエラーになる。
 - **AC-06 (workers.dev の切り替え)**:
   - **Given** ドメインあり／なし、`TESROID_WORKERS_DEV=true`
   - **When** Worker の設定を作る

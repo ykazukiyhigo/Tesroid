@@ -192,7 +192,7 @@ async function uninstall() {
   const removed = await run(["cf", "workers", "delete", name, "--force"]);
   if (removed.code !== 0) say("Worker の削除に失敗しました（すでに削除済みかもしれません）。");
   if (secrets.TURN_KEY_ID) {
-    const turn = await run(["cf", "realtime", "turn", "keys", "delete", secrets.TURN_KEY_ID], {
+    const turn = await run(["cf", "realtime", "turn", "keys", "delete", secrets.TURN_KEY_ID, "--force"], {
       capture: true,
     });
     say(turn.code === 0 ? "TURN キーを削除しました。" : "TURN キーの削除に失敗しました（すでに削除済みかもしれません）。");

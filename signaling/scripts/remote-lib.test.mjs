@@ -100,10 +100,11 @@ describe("仕様 13 AC-04 公開 URL の決定", () => {
 
 describe("仕様 13 AC-05 TURN キー作成の応答の読み取り", () => {
   it("result で包まれた応答と包まれていない応答の両方から uid と key を取り出す", () => {
-    const bare = { uid: "abc", key: "secret", name: "x" };
-    assert.deepEqual(parseTurnKey(JSON.stringify(bare)), { uid: "abc", key: "secret" });
-    assert.deepEqual(parseTurnKey({ success: true, result: bare }), { uid: "abc", key: "secret" });
-    assert.throws(() => parseTurnKey({ result: { uid: "abc" } }), /uid と key/);
+    const bare = { uid: "abc", name: "x", secret: "s3cret", created: "t", modified: "t" };
+    assert.deepEqual(parseTurnKey(JSON.stringify(bare)), { uid: "abc", key: "s3cret" });
+    assert.deepEqual(parseTurnKey({ success: true, result: bare }), { uid: "abc", key: "s3cret" });
+    assert.deepEqual(parseTurnKey({ uid: "abc", key: "old" }), { uid: "abc", key: "old" });
+    assert.throws(() => parseTurnKey({ result: { uid: "abc" } }), /uid と secret/);
   });
 });
 
