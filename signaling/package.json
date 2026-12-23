@@ -10,12 +10,14 @@
     "types": "cf workers types",
     "typecheck": "cf workers types && tsc --noEmit -p tsconfig.json",
     "test": "vp test run",
-    "assets": "node scripts/assemble-assets.mjs"
+    "assets": "node scripts/assemble-assets.mjs",
+    "test:installer": "node --test scripts/remote-lib.test.mjs"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.2.2",
     "@cloudflare/vitest-plugin": "1.13.2",
     "cf": "1.3.0",
+    "qrcode": "1.5.4",
     "typescript": "7.1.2",
     "vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000",
     "vite-plus": "1.10.0",

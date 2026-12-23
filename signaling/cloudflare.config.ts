@@ -21,6 +21,14 @@ function workerDomains(): string[] {
   return [domain];
 }
 
+// Spec: docs/specs/13-remote-installer.md#2.3 — a custom domain replaces workers.dev unless asked to keep both.
+function workersDevEnabled(): boolean {
+  const flag = process.env.TESROID_WORKERS_DEV?.trim().toLowerCase();
+  if (flag === "true") return true;
+  if (flag === "false") return false;
+  return workerDomains().length === 0;
+}
+
 function workerName(): string {
   const name = process.env.TESROID_WORKER_NAME?.trim() || LOCAL_WORKER_NAME;
   if (!DNS_LABEL.test(name)) {
@@ -38,7 +46,7 @@ export default defineConfig({
     entrypoint,
     assets: { runWorkerFirst: ["/ws", "/", "/index.html", "/pair/api/*"] },
     domains: workerDomains(),
-    workersDev: true,
+    workersDev: workersDevEnabled(),
     exports: {
       SignalingRoom: exports.durableObject({ storage: "sqlite" }),
     },

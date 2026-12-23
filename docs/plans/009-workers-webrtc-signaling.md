@@ -23,7 +23,7 @@ Cloudflare Tunnel の Public Hostname 経由で映像を流す現行構成は、
 | **Phase 1** | `feat/webrtc-signaling` | 仕様書 11、`shared/src/signaling/`、シグナリング Worker（Durable Object + Static Assets）、開通確認ページ | 仕様 11 の AC-01〜AC-18、`npm run check` / `npm test` / `npm run build`、`cf deploy --dry-run` |
 | Phase 2 | `feat/webrtc-signaling`（Phase 1 から継続） | 仕様書 12。自宅側 WebRTC ピア（node-datachannel）、DataChannel 上の WebSocket・REST の運搬、クライアントの経路選択（URL フラグメント） | 仕様 12 の AC-01〜AC-16、既存テスト全 PASS、LAN 内 PC で同等動作（AC-12） |
 | Phase 3 | `feat/webrtc-signaling`（継続） | Worker からのクライアント配信、PeerConnection の作り直しによる回線断からの復帰、TURN 強制、経路の表示 | 仕様 12 の AC-17〜AC-23、仕様 11 の AC-19、回線断・TURN 強制での継続視聴（E2E） |
-| Phase 4 | `feat/webrtc-installer` | `cf` CLI 連携のインストーラ（ログイン、Worker 名の決定と固定、デプロイ、シークレット、TURN キー、ペアリング URL 提示）と後始末手順 | クリーン環境から導入でき、再実行で URL が変わらない |
+| Phase 4 | `feat/webrtc-signaling` | `cf` CLI 連携のインストーラ（仕様 13: ログイン、Worker 名の決定と固定、デプロイ、シークレット、TURN キー、自宅の Tesroid、PIN、管理用スマホの QR）と後始末 | クリーン環境から導入でき、再実行で URL が変わらない |
 | Phase 5 | — | 実車走行検証（トンネル・弱電界を含む）と既定経路の切替判断 | 現行 Tunnel 経路と比べて劣化がない |
 
 ## 3. Phase 1 の作業

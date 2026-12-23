@@ -18,10 +18,13 @@ x-tesroid-env: &tesroid-env
   TELEMETRY_LOG_DIR: "${TELEMETRY_LOG_DIR:-}"
   BUFFER_HOLD_EXPIRE_MINUTES: "${BUFFER_HOLD_EXPIRE_MINUTES:-10}"
   ALLOW_FILE_URL: "${ALLOW_FILE_URL:-false}"
+  # WebRTC path through the signaling Worker (docs/specs/12-webrtc-transport.md#2.1); set by scripts/install-remote.sh.
+  SIGNAL_URL: "${SIGNAL_URL:-}"
+  SIGNAL_HOME_SECRET: "${SIGNAL_HOME_SECRET:-}"
   TINI_KILL_PROCESS_GROUP: "1"
 
 x-tesroid-base: &tesroid-base
-  image: ghcr.io/ranasgenoa/tesroid:latest
+  image: "${TESROID_IMAGE:-ghcr.io/ranasgenoa/tesroid:latest}"
   platform: linux/amd64
   container_name: tesroid
   init: true

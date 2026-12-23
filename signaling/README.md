@@ -49,6 +49,35 @@ docker compose down
 
 ローカルでは TURN を使わない（`TURN_API_BASE` を使われていないポートに向け、外部へ通信しない）。
 
+## インストーラ（推奨）
+
+ログインからデプロイ、自宅の Tesroid の起動、PIN、管理用スマホの登録までを 1 回で行う（仕様 13）。リポジトリの直下で実行する。
+
+```sh
+scripts/install-remote.sh               # 導入。もう一度実行すると同じ URL のまま更新する
+scripts/install-remote.sh --invite      # 管理用スマホの QR コードを出し直す
+scripts/install-remote.sh --keep-login  # 終わったあとも Cloudflare のログインを残す
+```
+
+1. 車で開く URL のドメインを聞かれる。Cloudflare で管理しているゾーンのサブドメイン（例: `tv.example.com`）を入れる。空欄なら workers.dev を使う。
+2. Cloudflare のログイン用 URL とコードが出るので、スマホなどで 5 分以内に承認する。
+3. TURN キーを作り、Worker をデプロイし、同じ版の Tesroid をビルドして起動する。初回は Chrome の取得で数分かかる。
+4. PIN を 2 回入力する。
+5. 端末に QR コードが出るので、iPhone のカメラで読み取って Safari で開く（管理用スマホの登録。10 分有効・1 回だけ）。
+
+アカウントで初めて Realtime（TURN）を使う場合、Cloudflare が利用開始の同意や支払い方法の登録を求めることがある。そのときはインストーラが理由を表示して止まるので、ダッシュボードで確認してから再実行する。インストーラは課金に関わる操作をしない。
+
+状態は `signaling/.env`（Worker 名・ドメイン）、`signaling/.secrets.env`（ペアリングトークン・自宅の共有シークレット・TURN キー）、直下の `.env`（`SIGNAL_URL`・`SIGNAL_HOME_SECRET`・`TESROID_IMAGE`）に残る。どれも権限 `0600` で、Git の対象外。
+
+### 後始末
+
+```sh
+scripts/install-remote.sh --uninstall           # Worker・Durable Object・TURN キーを削除し、Tesroid を止める
+scripts/install-remote.sh --uninstall --purge   # 永続データ（PIN・ブラウザのプロファイル）も消す
+```
+
+確認のため Worker 名の入力を求める。カスタムドメインの DNS レコードは Worker と一緒に消える。
+
 ## デプロイ
 
 1. Worker 名を決める。URL は `https://<Worker 名>.<アカウントのサブドメイン>.workers.dev` になり、改名すると新しい Worker として作り直しになる。推奨は `tesroid-<英小文字と数字のランダム 6 文字>`。`.env` に置く。
