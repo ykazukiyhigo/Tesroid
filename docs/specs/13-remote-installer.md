@@ -123,4 +123,4 @@
 
 ## 6. 要確認事項
 
-- Windows（`scripts/install.ps1`）版は本仕様の対象外とし、Linux 版の実地確認のあとで定める。
+- Windows（`scripts/install.ps1`）版は対象外とする。WebRTC 経路の自宅側は Linux + Docker で動かす前提（依頼者の決定、2026-12-24）。上流への提案で求められた場合に改めて検討する。
