@@ -31,6 +31,23 @@ export interface ServerPeerConnection {
   setRemoteDescription(sdp: string, type: "offer"): void;
   addRemoteCandidate(candidate: string, mid: string): void;
   close(): void;
+  // Spec: docs/specs/12-webrtc-transport.md#2.2 — optional so test doubles can omit them.
+  getSelectedCandidatePair?(): { local: { type: string }; remote: { type: string } } | null;
+  rtt?(): number;
+  bytesSent?(): number;
+  bytesReceived?(): number;
+}
+
+const STATS_INTERVAL_MS = 30_000;
+
+// Spec: docs/specs/12-webrtc-transport.md#2.2 — candidate types only, never addresses.
+export function describeRoute(
+  pair: { local: { type: string }; remote: { type: string } } | null | undefined,
+): { route: "TURN" | "P2P"; local: string; remote: string } | null {
+  if (!pair) return null;
+  const local = pair.local.type;
+  const remote = pair.remote.type;
+  return { route: local === "relay" || remote === "relay" ? "TURN" : "P2P", local, remote };
 }
 
 export type PeerConnectionFactory = (
@@ -119,6 +136,7 @@ export class HomePeer {
     closeMedia: Set<() => void>;
     remoteSet: boolean;
     device: RemoteDevice | null;
+    stats: unknown;
   } | null = null;
   private carDevice: RemoteDevice | null = null;
   private pendingCandidates: { candidate: string; mid: string }[] = [];
@@ -243,6 +261,7 @@ export class HomePeer {
       closeMedia: new Set<() => void>(),
       remoteSet: false,
       device: this.carDevice,
+      stats: null as unknown,
     };
     this.peer = peer;
     pc.onLocalDescription((localSdp, type) => {
@@ -256,6 +275,7 @@ export class HomePeer {
     });
     pc.onStateChange((state) => {
       this.deps.log("peer_state", { state });
+      if (state === "connected" && this.peer === peer) this.startStats(peer);
       if ((state === "failed" || state === "closed") && this.peer === peer) this.closePeer();
     });
     pc.onDataChannel((channel) => this.attachChannel(peer, channel));
@@ -295,6 +315,28 @@ export class HomePeer {
     channel.close();
   }
 
+  // Spec: docs/specs/12-webrtc-transport.md#2.2
+  private startStats(peer: NonNullable<HomePeer["peer"]>): void {
+    const route = describeRoute(peer.pc.getSelectedCandidatePair?.());
+    if (route) this.deps.log("peer_route", route);
+    if (peer.stats !== null) this.timers.clearInterval(peer.stats);
+    let lastSent = peer.pc.bytesSent?.() ?? 0;
+    let lastReceived = peer.pc.bytesReceived?.() ?? 0;
+    peer.stats = this.timers.setInterval(() => {
+      const fields: Record<string, number> = {};
+      const rtt = peer.pc.rtt?.();
+      if (typeof rtt === "number" && rtt >= 0) fields.rttMs = Math.round(rtt);
+      const sent = peer.pc.bytesSent?.() ?? 0;
+      const received = peer.pc.bytesReceived?.() ?? 0;
+      const seconds = STATS_INTERVAL_MS / 1000;
+      fields.sentKbps = Math.round(((sent - lastSent) * 8) / 1000 / seconds);
+      fields.receivedKbps = Math.round(((received - lastReceived) * 8) / 1000 / seconds);
+      lastSent = sent;
+      lastReceived = received;
+      this.deps.log("peer_stats", fields);
+    }, STATS_INTERVAL_MS);
+  }
+
   private addCandidate(entry: { candidate: string; mid: string }): void {
     try {
       this.peer?.pc.addRemoteCandidate(entry.candidate, entry.mid);
@@ -309,6 +351,7 @@ export class HomePeer {
     if (peer === null) return;
     this.peer = null;
     this.pendingCandidates = [];
+    if (peer.stats !== null) this.timers.clearInterval(peer.stats);
     for (const finish of peer.closeMedia) finish();
     try {
       peer.pc.close();

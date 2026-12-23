@@ -20,7 +20,10 @@
 - `welcome` を受けたら `turn-request` を送り、得た `iceServers` を以後の PeerConnection に使う（`turn-unavailable` なら STUN のみ）。
 - 車載ピアから `signal` で SDP offer を受けたら、PeerConnection を作って answer を返す。ICE 候補は `signal` で相互に中継する。車載ピアの PeerConnection は同時に 1 つだけとし、新しい offer は古い PeerConnection を閉じてから受理する。
 
-- 状態の変化は構造化ログ `webrtc_lifecycle` に `phase`（`signal_open` / `signal_reconnect` / `peer_state` / `channel_error` / `candidate_rejected`）として記録する。ICE 候補・SDP・IP アドレス・秘密情報は記録しない。
+- 状態の変化は構造化ログ `webrtc_lifecycle` に `phase`（`signal_open` / `signal_reconnect` / `peer_state` / `channel_error` / `candidate_rejected` / `peer_route` / `peer_stats`）として記録する。ICE 候補・SDP・IP アドレス・秘密情報は記録しない。
+- 実車での検証のため、経路と回線の状態を自宅側で記録する（仕様 03 §2.6 の RTT はライブ再生で映像キューが空のときしか測らず、先読みバッファを使う設定ではほぼ 0 になるため、それとは別に取る）。
+  - PeerConnection が `connected` になったら、選ばれた候補の種類から `peer_route` を記録する。`route` は自宅側か車側のどちらかが `relay` なら `TURN`、そうでなければ `P2P`。あわせて `local` と `remote` に候補の種類（`host` / `srflx` / `prflx` / `relay`）だけを残す。
+  - `connected` の間は 30 秒ごとに `peer_stats` を記録する。`rttMs`（WebRTC の往復時間。取れなければ省く）、`sentKbps` と `receivedKbps`（直前の記録からの送受信量の平均）。PeerConnection を閉じたら止める。
 
 ### 2.3 DataChannel の種類
 
@@ -242,6 +245,14 @@
   - **Given** Worker 配信の印があるページ
   - **When** `deviceToken` 付きの `AUTH_OK` を受け取る
   - **Then** `POST /pair/api/trust` にそのトークンを送り、`localStorage` と `sessionStorage` には保存しない。
+- **AC-32 (経路の記録)**:
+  - **Given** 選ばれた候補の種類が、自宅側 `host`・車側 `relay` の PeerConnection と、両側 `srflx` の PeerConnection
+  - **When** それぞれ `connected` になる
+  - **Then** 前者は `route: "TURN"`、後者は `route: "P2P"` の `peer_route` が記録され、IP アドレスとポートは含まれない。
+- **AC-33 (回線の状態の定期記録)**:
+  - **Given** `connected` の PeerConnection（往復時間 42 ms、30 秒で 3,750,000 バイト送信）
+  - **When** 30 秒たつ
+  - **Then** `rttMs: 42`、`sentKbps: 1000` の `peer_stats` が記録され、PeerConnection を閉じたあとは記録されない。
 - **AC-31 (切断直後の自動接続の抑止)**:
   - **Given** Worker 配信の印があり、認証済みのページ
   - **When** 明示的に切断する
