@@ -7,6 +7,7 @@ import {
   encodeRpc,
   fragmentMessage,
   type PeerSignal,
+  type PlaybackStateKind,
   parsePeerSignal,
   type RpcResponse,
   SIGNAL_SUBPROTOCOL,
@@ -15,6 +16,8 @@ import {
 } from "@tesroid/shared";
 import { type ClientClock, type ClientTimerHandle, createBrowserClock } from "../ports.js";
 import { isPrivateCandidate } from "./candidate-filter.js";
+import { CarLogBuffer, currentNavigationType } from "./car-log.js";
+import { type LinkStats, readLinkStats, type TransportRoute } from "./link-stats.js";
 import type { RemoteTransportParams } from "./remote-params.js";
 import { RpcQueue } from "./rpc-queue.js";
 import type { RpcSender } from "./rtc-fetch.js";
@@ -25,7 +28,7 @@ const RECONNECT_MIN_MS = 1_000;
 const RECONNECT_MAX_MS = 10_000;
 const DISCONNECTED_GRACE_MS = 5_000;
 
-export type TransportRoute = "P2P" | "TURN";
+export { selectedRoute, type TransportRoute } from "./link-stats.js";
 
 export interface RtcSessionDeps {
   readonly createWebSocket?: (url: string, protocols: string[]) => WebSocket;
@@ -33,26 +36,15 @@ export interface RtcSessionDeps {
   readonly clock?: ClientClock;
   readonly onRouteChange?: (route: TransportRoute | null) => void;
   readonly onDeviceRevoked?: () => void;
+  // Spec: docs/specs/12-webrtc-transport.md#2.11
+  readonly carLog?: CarLogBuffer;
+  readonly navigationType?: () => "navigate" | "reload" | "back_forward" | "prerender";
+  // What the player shows, for car_stats (spec 12 §2.11).
+  readonly playbackProbe?: () => { state: PlaybackStateKind; bufferedMs: number; fps: number };
 }
 
-export async function selectedRoute(pc: RTCPeerConnection): Promise<TransportRoute | null> {
-  const stats = await pc.getStats();
-  let pair: RTCIceCandidatePairStats | undefined;
-  stats.forEach((s) => {
-    if (s.type === "transport" && s.selectedCandidatePairId) {
-      pair = stats.get(s.selectedCandidatePairId) as RTCIceCandidatePairStats | undefined;
-    }
-  });
-  if (pair === undefined) {
-    stats.forEach((s) => {
-      if (s.type === "candidate-pair" && s.nominated && s.state === "succeeded") pair = s;
-    });
-  }
-  if (pair === undefined) return null;
-  const local = stats.get(pair.localCandidateId) as { candidateType?: string } | undefined;
-  if (local?.candidateType === undefined) return null;
-  return local.candidateType === "relay" ? "TURN" : "P2P";
-}
+const CAR_STATS_INTERVAL_MS = 30_000;
+const PONG_LATE_MS = 25_000;
 
 // Spec: docs/specs/12-webrtc-transport.md#2.2 / #2.8 / #2.9
 export class RtcSession {
@@ -61,6 +53,12 @@ export class RtcSession {
   private readonly createPeerConnection: (config: RTCConfiguration) => RTCPeerConnection;
   private readonly onRouteChange: (route: TransportRoute | null) => void;
   private readonly onDeviceRevoked: () => void;
+  readonly carLog: CarLogBuffer;
+  private readonly playbackProbe: RtcSessionDeps["playbackProbe"];
+  private lastPongAtMs = 0;
+  private pongLateNoted = false;
+  private carStatsTimer: ReturnType<typeof setInterval> | null = null;
+  private lastBytesReceived = 0;
   private signal: WebSocket | null = null;
   private pc: RTCPeerConnection | null = null;
   private rpcChannel: RTCDataChannel | null = null;
@@ -91,16 +89,26 @@ export class RtcSession {
       deps.createPeerConnection ?? ((config) => new RTCPeerConnection(config));
     this.onRouteChange = deps.onRouteChange ?? (() => {});
     this.onDeviceRevoked = deps.onDeviceRevoked ?? (() => {});
+    this.carLog = deps.carLog ?? new CarLogBuffer();
+    this.playbackProbe = deps.playbackProbe;
+    this.carLog.record({
+      event: "page_load",
+      navigation: (deps.navigationType ?? currentNavigationType)(),
+    });
   }
 
   connect(): void {
     globalThis.addEventListener?.("online", this.onOnline);
+    globalThis.addEventListener?.("offline", this.onOffline);
+    globalThis.document?.addEventListener?.("visibilitychange", this.onVisibility);
     this.openSignal();
   }
 
   dispose(): void {
     this.disposed = true;
     globalThis.removeEventListener?.("online", this.onOnline);
+    globalThis.removeEventListener?.("offline", this.onOffline);
+    globalThis.document?.removeEventListener?.("visibilitychange", this.onVisibility);
     if (this.reconnectTimer !== null) this.clock.clearTimeout(this.reconnectTimer);
     this.stopKeepalive();
     this.closePeer();
@@ -132,7 +140,28 @@ export class RtcSession {
     return { response, cancel: () => this.rpcQueue.cancel(id) };
   };
 
+  private readonly onOffline = (): void => {
+    this.noteCar({ event: "network", online: false });
+  };
+
+  private readonly onVisibility = (): void => {
+    this.noteCar({ event: "visibility", hidden: globalThis.document?.hidden === true });
+  };
+
+  // Spec: docs/specs/12-webrtc-transport.md#2.11 — also used by the player for playback_stall.
+  noteCar(body: Parameters<CarLogBuffer["record"]>[0]): void {
+    this.carLog.record(body);
+    this.flushCarLog();
+  }
+
+  private flushCarLog(): void {
+    while (this.homePresent && this.signal?.readyState === WebSocket.OPEN && this.carLog.size > 0) {
+      this.signal.send(JSON.stringify({ type: "signal", data: { carLog: this.carLog.take() } }));
+    }
+  }
+
   private readonly onOnline = (): void => {
+    this.noteCar({ event: "network", online: true });
     if (this.signal !== null || this.disposed) return;
     if (this.reconnectTimer !== null) this.clock.clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
@@ -148,12 +177,23 @@ export class RtcSession {
     const ws = this.createWebSocket(this.params.signalUrl, protocols);
     this.signal = ws;
     ws.onopen = () => {
+      this.noteCar({ event: "signal_open" });
       this.reconnectDelayMs = RECONNECT_MIN_MS;
       this.stopKeepalive();
-      this.keepalive = setInterval(() => ws.send("ping"), KEEPALIVE_MS);
+      this.lastPongAtMs = this.clock.nowMs();
+      this.pongLateNoted = false;
+      this.keepalive = setInterval(() => {
+        ws.send("ping");
+        this.checkPong();
+      }, KEEPALIVE_MS);
     };
     ws.onmessage = (event) => {
-      if (typeof event.data !== "string" || event.data === "pong") return;
+      if (event.data === "pong") {
+        this.lastPongAtMs = this.clock.nowMs();
+        this.pongLateNoted = false;
+        return;
+      }
+      if (typeof event.data !== "string") return;
       try {
         this.onSignalMessage(JSON.parse(event.data) as SignalServerMessage);
       } catch {
@@ -165,6 +205,7 @@ export class RtcSession {
       if (this.signal !== ws) return;
       this.signal = null;
       this.stopKeepalive();
+      this.carLog.record({ event: "signal_close", code: event?.code ?? 1006 });
       if (event?.code === SignalCloseCode.DeviceRevoked) {
         this.closePeer();
         this.onDeviceRevoked();
@@ -178,10 +219,45 @@ export class RtcSession {
     if (this.disposed) return;
     const delay = this.reconnectDelayMs;
     this.reconnectDelayMs = Math.min(delay * 2, RECONNECT_MAX_MS);
+    this.carLog.record({ event: "signal_retry", delayMs: delay });
     this.reconnectTimer = this.clock.setTimeout(() => {
       this.reconnectTimer = null;
       this.openSignal();
     }, delay);
+  }
+
+  // Spec: docs/specs/12-webrtc-transport.md#2.11 — records only; the socket is left as it is.
+  private checkPong(): void {
+    const sinceMs = this.clock.nowMs() - this.lastPongAtMs;
+    if (sinceMs <= PONG_LATE_MS || this.pongLateNoted) return;
+    this.pongLateNoted = true;
+    this.noteCar({ event: "signal_pong_late", sinceMs: Math.round(sinceMs) });
+  }
+
+  // Spec: docs/specs/12-webrtc-transport.md#2.11
+  private async sampleCarStats(pc: RTCPeerConnection): Promise<void> {
+    const link = await readLinkStats(pc).catch(() => null);
+    if (this.pc !== pc || link === null) return;
+    const seconds = CAR_STATS_INTERVAL_MS / 1000;
+    const recvKbps = Math.max(
+      0,
+      Math.round(((link.bytesReceived - this.lastBytesReceived) * 8) / 1000 / seconds),
+    );
+    this.lastBytesReceived = link.bytesReceived;
+    const play = this.playbackProbe?.() ?? { state: "STANDBY", bufferedMs: 0, fps: 0 };
+    this.noteCar({
+      event: "car_stats",
+      recvKbps,
+      fps: Math.round(play.fps),
+      bufferedMs: Math.round(play.bufferedMs),
+      state: play.state,
+      ...(link.rttMs !== undefined ? { rttMs: link.rttMs } : {}),
+    });
+  }
+
+  private stopCarStats(): void {
+    if (this.carStatsTimer !== null) clearInterval(this.carStatsTimer);
+    this.carStatsTimer = null;
   }
 
   private stopKeepalive(): void {
@@ -204,15 +280,20 @@ export class RtcSession {
     switch (message.type) {
       case "welcome":
         this.homePresent = message.peer === "present";
+        this.flushCarLog();
         this.signal?.send(JSON.stringify({ type: "turn-request" }));
         return;
       case "turn":
       case "turn-unavailable":
         this.iceServers = message.type === "turn" ? message.iceServers : STUN;
-        if (this.homePresent && !this.isPeerHealthy()) this.startPeer();
+        if (this.homePresent && !this.isPeerHealthy()) {
+          if (this.pc !== null) this.carLog.record({ event: "peer_rebuild", reason: "signal" });
+          this.startPeer();
+        }
         return;
       case "peer":
         this.homePresent = message.state === "joined";
+        this.flushCarLog();
         if (this.homePresent && this.iceServers !== null) this.startPeer();
         else if (!this.homePresent) this.closePeer();
         return;
@@ -285,37 +366,53 @@ export class RtcSession {
     if (this.pc !== pc) return;
     if (this.disconnectedTimer !== null) this.clock.clearTimeout(this.disconnectedTimer);
     this.disconnectedTimer = null;
+    this.noteCar({ event: "peer_state", state: pc.connectionState });
     switch (pc.connectionState) {
       case "connected":
         void this.refreshRoute(pc);
+        this.stopCarStats();
+        this.lastBytesReceived = 0;
+        this.carStatsTimer = setInterval(() => void this.sampleCarStats(pc), CAR_STATS_INTERVAL_MS);
         return;
       case "disconnected":
         this.disconnectedTimer = this.clock.setTimeout(() => {
           this.disconnectedTimer = null;
-          if (this.pc === pc && pc.connectionState === "disconnected") this.restartPeer();
+          if (this.pc === pc && pc.connectionState === "disconnected") {
+            this.restartPeer("disconnected");
+          }
         }, DISCONNECTED_GRACE_MS);
         return;
       case "failed":
-        this.restartPeer();
+        this.restartPeer("failed");
         return;
       default:
         return;
     }
   }
 
-  private restartPeer(): void {
+  private restartPeer(reason: "failed" | "disconnected"): void {
+    this.carLog.record({ event: "peer_rebuild", reason });
     this.closePeer();
     if (this.homePresent && this.signal?.readyState === WebSocket.OPEN) this.startPeer();
   }
 
   private async refreshRoute(pc: RTCPeerConnection): Promise<void> {
-    const route = await selectedRoute(pc).catch(() => null);
-    if (this.pc === pc) this.setRoute(route);
+    const link = await readLinkStats(pc).catch(() => null);
+    if (this.pc === pc) this.setRoute(link?.route ?? null, link);
   }
 
-  private setRoute(route: TransportRoute | null): void {
+  private setRoute(route: TransportRoute | null, link: LinkStats | null = null): void {
     if (route === this.route) return;
     this.route = route;
+    if (route !== null) {
+      this.noteCar({
+        event: "route",
+        route,
+        ...(link?.local ? { local: link.local } : {}),
+        ...(link?.remote ? { remote: link.remote } : {}),
+        ...(link?.relayProtocol ? { relayProtocol: link.relayProtocol } : {}),
+      });
+    }
     this.onRouteChange(route);
   }
 
@@ -347,6 +444,7 @@ export class RtcSession {
     if (pc === null) return;
     this.pc = null;
     this.rpcChannel = null;
+    this.stopCarStats();
     this.rpcQueue.channelLost();
     if (this.disconnectedTimer !== null) this.clock.clearTimeout(this.disconnectedTimer);
     this.disconnectedTimer = null;

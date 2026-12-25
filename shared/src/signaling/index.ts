@@ -92,5 +92,6 @@ export function parseClientMessage(raw: string, byteLength: number): ParsedClien
   return { ok: false, closeCode: SignalCloseCode.InvalidMessage };
 }
 
+export * from "./car-log.js";
 export * from "./datachannel.js";
 export * from "./peer-signal.js";

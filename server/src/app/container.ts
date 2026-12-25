@@ -28,6 +28,7 @@ import type { SettingsRepository } from "../domains/settings/ports.js";
 import { SettingsService } from "../domains/settings/settings-service.js";
 import { CatchupPacer, MediaRingBuffer, StreamingController } from "../domains/streaming/index.js";
 import type { StreamingControlPort } from "../domains/streaming/ports.js";
+import { FileTeeStructuredLogger } from "../infra/file-logger.js";
 import {
   type AtomicJsonStore,
   type Clock,
@@ -103,7 +104,11 @@ export function createAppContainer(
   overrides?: AppContainerOverrides,
 ): AppContainer {
   const clock = overrides?.clock ?? new SystemClock();
-  const logger = overrides?.logger ?? new NodeStructuredLogger();
+  const logger =
+    overrides?.logger ??
+    (env.structuredLogDir
+      ? new FileTeeStructuredLogger(new NodeStructuredLogger(), env.structuredLogDir)
+      : new NodeStructuredLogger());
   const dataDir = overrides?.dataDir ?? new NodeDataDirectoryStore(env.dataDir);
   const jsonStore = overrides?.jsonStore ?? new NodeAtomicJsonStore();
   const jsonlStore = overrides?.jsonlStore ?? new NodeJsonlStore();

@@ -11,6 +11,8 @@ export interface ServerEnvConfig {
   readonly vaapiDevice: string | null;
   readonly libvaDriverName: string | null;
   readonly telemetryLogDir: string;
+  // Spec: docs/specs/12-webrtc-transport.md#2.12 — optional copy of the structured log.
+  readonly structuredLogDir?: string | null;
   readonly clientDistPath: string;
   readonly bufferHoldExpireMinutes: number;
   readonly playbackBufferSeconds: number;
@@ -114,6 +116,7 @@ export function parseServerEnv(raw: Readonly<Record<string, string | undefined>>
     vaapiDevice: readOptionalExplicitSetting(raw.VAAPI_DEVICE),
     libvaDriverName: readOptionalExplicitSetting(raw.LIBVA_DRIVER_NAME),
     telemetryLogDir,
+    structuredLogDir: readTrimmedString(raw.TESROID_LOG_DIR) ?? null,
     // 既定はイメージ/開発の作業ディレクトリ基準（/app/client/dist、repo ルート client/dist）で単一の配置規約とする。
     clientDistPath: path.resolve("client/dist"),
     bufferHoldExpireMinutes: parseBoundedInt(

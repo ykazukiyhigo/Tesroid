@@ -13,6 +13,7 @@ import {
   ReconnectingWsClient,
   RtcSession,
 } from "./transport/index.js";
+import { PlaybackStallWatch } from "./transport/webrtc/car-log.js";
 import { BrowserRememberedDevice } from "./transport/webrtc/remembered-device.js";
 import {
   AppModalsView,
@@ -46,6 +47,7 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
       ? null
       : parseRemoteTransportParams(globalThis.location, servedBySignalingWorker);
   let storeRef: AppStore | null = null;
+  let playbackRef: PlaybackController | null = null;
   const rtc =
     remote === null
       ? null
@@ -53,8 +55,19 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
           onRouteChange: (route) => storeRef?.dispatch({ type: "SET_TRANSPORT_ROUTE", route }),
           // Spec 11 §2.8: a revoked car goes back to the pairing page.
           onDeviceRevoked: () => globalThis.location.replace("/"),
+          // Spec 12 §2.11: what the player shows, for car_stats.
+          playbackProbe: () => {
+            const stats = playbackRef?.getStatsSnapshot();
+            return {
+              state: storeRef?.getState().streamingState.kind ?? "STANDBY",
+              bufferedMs: stats?.localVideoBufferedMs ?? 0,
+              fps: stats?.renderedFps ?? 0,
+            };
+          },
         });
   rtc?.connect();
+  // Spec 12 §2.11: playback stalls go into the car's connection record.
+  const stallWatch = rtc === null ? null : new PlaybackStallWatch((body) => rtc.noteCar(body));
   const rest = new FetchRestApiClient(
     "",
     rtc === null
@@ -84,7 +97,10 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
       void storeRef?.requestStreamReset();
     },
     observer: {
-      onFrameRendered: (durationMs) => metrics.recordFrameRendered(durationMs),
+      onFrameRendered: (durationMs) => {
+        metrics.recordFrameRendered(durationMs);
+        stallWatch?.frameRendered(Date.now());
+      },
       onDroppedFrames: (count) => metrics.recordDroppedFrames(count),
       onDecoderError: () => metrics.recordDecoderError(),
       emitTelemetry: (category, event, data) => telemetry.record(category, event, data),
@@ -116,6 +132,18 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
     },
   });
   storeRef = store;
+  playbackRef = playback;
+  if (stallWatch !== null) {
+    setInterval(() => {
+      const stats = playback.getStatsSnapshot();
+      stallWatch.tick(
+        Date.now(),
+        store.getState().streamingState.kind,
+        stats.localVideoBufferedMs,
+        stats.isStaticScreen,
+      );
+    }, 500);
+  }
 
   if (canvas !== null) {
     playback.attachCanvas(canvas as unknown as CanvasElementLike);

@@ -104,6 +104,28 @@
   - PIN 画面に「PIN なしで接続」ボタンを出す。押すと `paused` を外して `DEVICE:` で認証する。
   - 明示的な切断（仕様 02 §2.3）では、フラグメントに `paused=1` を付けてから再読み込みする。切断した直後に自動でつなぎ直さないため。
 
+### 2.11 車の画面の接続経過の記録
+
+- 車載ブラウザの WebRTC 経路の様子は自宅から見えないため、車の画面が接続の経過を記録し、自宅へ送る。自宅はそれを `webrtc_lifecycle` の `phase: "car_event"` として記録する。
+- 記録する出来事（`event`）と付ける値:
+  - `page_load`: `navigation`（`navigate` / `reload` / `back_forward` / `prerender`）
+  - `signal_open`、`signal_close`（`code`）、`signal_retry`（`delayMs`）
+  - `peer_state`（`state`: `new` / `connecting` / `connected` / `disconnected` / `failed` / `closed`）、`peer_rebuild`（`reason`: `failed` / `disconnected` / `signal`）
+  - `route`（`route`: `P2P` / `TURN`、`local` / `remote`: 候補の種類 `host` / `srflx` / `prflx` / `relay`、`relayProtocol`: `udp` / `tcp` / `tls`（車側が中継を使うときだけ））: 車の画面の経路表示（§2.9）が変わったとき。P2P と TURN の記録を、自宅側の `peer_route` と車側の両方から突き合わせるため
+  - `signal_pong_late`（`sinceMs`）: シグナリングが開いているのに、最後の `pong` から 25 秒を超えたとき（開いている間 1 回だけ）。切れたことに気づけない状態の確認用で、動作は変えない
+  - `car_stats`（`rttMs`、`recvKbps`、`fps`、`bufferedMs`、`state`）: 映像の接続が `connected` の間、30 秒ごと。`rttMs` は車側から見た往復時間（取れなければ省く）、`recvKbps` は直前からの受信量、`fps` は描画フレームレート、`bufferedMs` は手元の映像の保持量、`state` は再生の状態（`STANDBY` / `LIVE` / `INTERACTIVE` / `CATCHUP` / `BUFFER_HOLD`）
+  - `playback_stall`（`phase`: `start` / `end`、`bufferedMs`、`state`、`end` のときは `durationMs`）: 再生中（`LIVE` / `INTERACTIVE` / `CATCHUP`）に描画が 2 秒以上止まった始まりと終わり。静止画面の判定中は数えない
+  - `network`（`online`: 真偽）、`visibility`（`hidden`: 真偽）
+- 各出来事に、車の時計の時刻（`at`、ISO 8601）と、ページを開いてからの連番（`seq`）を付ける。IP アドレス・ICE 候補・SDP・秘密情報は記録しない。
+- 車の画面は出来事を最大 200 件ためる（あふれたら古いものから捨てる）。シグナリングが開いていて自宅ピアが在席しているときに、`{"type":"signal","data":{"carLog":[…]}}` で 1 回 50 件まで送り、送った分を消す。
+- 自宅ピアは `carLog` を受け取ったら、各出来事の上の項目だけを型と値の範囲で確かめて記録し、ほかの項目は捨てる。1 分あたり 300 件を超えた分は捨てる。
+- 自宅側の `peer_route` にも、自宅側の候補の通信方式（`transport`: `udp` / `tcp`）を付ける。
+
+### 2.12 記録の保存
+
+- コンテナを作り直すと標準出力のログは消えるため、環境変数 `TESROID_LOG_DIR` があれば、サーバーの構造化ログ（全イベント）を標準出力と同じ 1 行 JSON で `<TESROID_LOG_DIR>/tesroid-<UTC の日付>.jsonl` にも追記する。
+- 日付が変わったら新しいファイルに切り替え、14 日より古いファイルを消す。書き込みに失敗しても配信は止めない（標準出力には出し続ける）。
+
 ## 3. 非機能要件・制約条件
 
 - 自宅側の WebRTC 実装は node-datachannel（libdatachannel、MPL-2.0）。2 Mbps 送信時の CPU 使用率は 2.6%（同一ホストのループバックで実測。werift は 4.9%）。
@@ -257,6 +279,35 @@
   - **Given** Worker 配信の印があり、認証済みのページ
   - **When** 明示的に切断する
   - **Then** URL フラグメントに `paused=1` が付いてから再読み込みされる。
+
+- **AC-34 (車の画面の出来事の送信)**:
+  - **Given** 出来事を 3 件ためた車の画面
+  - **When** シグナリングが開き、自宅ピアが在席している
+  - **Then** `carLog` に 3 件を入れた `signal` を送り、ためた分は空になる。自宅ピアが不在のあいだは送らずにためておく。
+- **AC-35 (ページの読み込み方の記録)**:
+  - **Given** 再読み込みで開いたページ
+  - **When** WebRTC 経路を始める
+  - **Then** 最初の出来事は `{"event":"page_load","navigation":"reload"}` になる。
+- **AC-36 (自宅での車の出来事の記録)**:
+  - **Given** 既知の出来事と、未知の項目（IP アドレスなど）を含む出来事、未知の `event` を含む `carLog`
+  - **When** 自宅ピアが受け取る
+  - **Then** 既知の出来事だけが `phase: "car_event"` で記録され、未知の項目は残らず、未知の `event` は捨てられる。
+- **AC-38 (車側の状態と再生の止まりの記録)**:
+  - **Given** 映像の接続が `connected` で、再生の状態が `LIVE` の車の画面
+  - **When** 30 秒たつ。続けて描画が 3 秒止まってから再開する
+  - **Then** `car_stats` が 1 件、`playback_stall` の `start` と、`durationMs` が 2,000 以上の `end` が記録される。
+- **AC-39 (シグナリングの応答の遅れの記録)**:
+  - **Given** シグナリングが開いている車の画面
+  - **When** 最後の `pong` から 25 秒を超える
+  - **Then** `signal_pong_late` が 1 回だけ記録され、シグナリングは閉じない。
+- **AC-40 (構造化ログのファイル保存)**:
+  - **Given** `TESROID_LOG_DIR` を指定したサーバー
+  - **When** 日付をまたいでログを出す
+  - **Then** それぞれの日付のファイルに 1 行 JSON で追記され、14 日より古いファイルは消える。
+- **AC-37 (車の出来事の上限)**:
+  - **Given** 201 件目の出来事
+  - **When** 記録する
+  - **Then** いちばん古い 1 件が捨てられ、200 件のまま。
 
 ## 6. 要確認事項
 

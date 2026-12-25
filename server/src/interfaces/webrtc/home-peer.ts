@@ -1,7 +1,10 @@
 import {
+  CAR_LOG_MAX_PER_MINUTE,
+  type CarEvent,
   DATACHANNEL_MEDIA_LABEL_PREFIX,
   DATACHANNEL_RPC_LABEL,
   type PeerSignal,
+  parseCarLog,
   parsePeerSignal,
   type SignalIceServer,
   type SignalServerMessage,
@@ -32,7 +35,10 @@ export interface ServerPeerConnection {
   addRemoteCandidate(candidate: string, mid: string): void;
   close(): void;
   // Spec: docs/specs/12-webrtc-transport.md#2.2 — optional so test doubles can omit them.
-  getSelectedCandidatePair?(): { local: { type: string }; remote: { type: string } } | null;
+  getSelectedCandidatePair?(): {
+    local: { type: string; transportType?: string };
+    remote: { type: string };
+  } | null;
   rtt?(): number;
   bytesSent?(): number;
   bytesReceived?(): number;
@@ -42,13 +48,26 @@ const STATS_INTERVAL_MS = 30_000;
 
 // Spec: docs/specs/12-webrtc-transport.md#2.2 — candidate types only, never addresses.
 export function describeRoute(
-  pair: { local: { type: string }; remote: { type: string } } | null | undefined,
-): { route: "TURN" | "P2P"; local: string; remote: string } | null {
+  pair:
+    | { local: { type: string; transportType?: string }; remote: { type: string } }
+    | null
+    | undefined,
+): { route: "TURN" | "P2P"; local: string; remote: string; transport?: "udp" | "tcp" } | null {
   if (!pair) return null;
   const local = pair.local.type;
   const remote = pair.remote.type;
-  return { route: local === "relay" || remote === "relay" ? "TURN" : "P2P", local, remote };
+  const transportType = pair.local.transportType?.toLowerCase();
+  return {
+    route: local === "relay" || remote === "relay" ? "TURN" : "P2P",
+    local,
+    remote,
+    ...(transportType === undefined
+      ? {}
+      : { transport: transportType.includes("tcp") ? "tcp" : "udp" }),
+  };
 }
+
+const CAR_LOG_WINDOW_MS = 60_000;
 
 export type PeerConnectionFactory = (
   iceServers: readonly (string | ServerIceServer)[],
@@ -139,6 +158,7 @@ export class HomePeer {
     stats: unknown;
   } | null = null;
   private carDevice: RemoteDevice | null = null;
+  private carLogWindow = { startMs: 0, count: 0 };
   private pendingCandidates: { candidate: string; mid: string }[] = [];
   private reconnectDelayMs = RECONNECT_MIN_MS;
   private reconnectTimer: unknown = null;
@@ -233,6 +253,11 @@ export class HomePeer {
         }
         return;
       case "signal": {
+        const carLog = parseCarLog(message.data);
+        if (carLog !== null) {
+          this.recordCarLog(carLog);
+          return;
+        }
         const signal = parsePeerSignal(message.data);
         if (signal) this.onPeerSignal(signal);
         return;
@@ -315,6 +340,21 @@ export class HomePeer {
     channel.close();
   }
 
+  // Spec: docs/specs/12-webrtc-transport.md#2.11 — sanitized by parseCarLog, rate-limited here.
+  private recordCarLog(events: readonly CarEvent[]): void {
+    const nowMs = Date.now();
+    if (nowMs - this.carLogWindow.startMs > CAR_LOG_WINDOW_MS) {
+      this.carLogWindow = { startMs: nowMs, count: 0 };
+    }
+    for (const { event, ...fields } of events) {
+      if (this.carLogWindow.count >= CAR_LOG_MAX_PER_MINUTE) return;
+      this.carLogWindow.count += 1;
+      // The car's own clock and sequence; "at" stays the home's time of logging.
+      const { at, seq, ...rest } = fields;
+      this.deps.log("car_event", { carEvent: event, carAt: at, carSeq: seq, ...flatten(rest) });
+    }
+  }
+
   // Spec: docs/specs/12-webrtc-transport.md#2.2
   private startStats(peer: NonNullable<HomePeer["peer"]>): void {
     const route = describeRoute(peer.pc.getSelectedCandidatePair?.());
@@ -359,4 +399,13 @@ export class HomePeer {
       // the native connection may already be torn down
     }
   }
+}
+
+function flatten(fields: Readonly<Record<string, unknown>>): Record<string, string | number> {
+  const out: Record<string, string | number> = {};
+  for (const [key, value] of Object.entries(fields)) {
+    if (typeof value === "string" || typeof value === "number") out[key] = value;
+    else if (typeof value === "boolean") out[key] = String(value);
+  }
+  return out;
 }
