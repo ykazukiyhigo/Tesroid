@@ -79,6 +79,7 @@ function startPeer() {
     rpc: async (request) => ({ id: request.id, status: 404, headers: {}, body: "" }),
     log: (phase, fields) => logs.push({ phase, fields }),
     timers,
+    diagnostics: true,
   });
   peer.start();
   handlers!.onOpen();

@@ -103,6 +103,8 @@ export interface HomePeerDeps {
   readonly timers?: HomePeerTimers;
   // Spec: docs/specs/12-webrtc-transport.md#2.10
   readonly onDeviceRevoked?: (deviceId: string) => void;
+  // Spec: docs/specs/12-webrtc-transport.md#2.11 — car_event and peer_stats; off by default.
+  readonly diagnostics?: boolean;
 }
 
 const STUN_ONLY: readonly string[] = ["stun:stun.cloudflare.com:3478"];
@@ -225,6 +227,7 @@ export class HomePeer {
     switch (message.type) {
       case "welcome":
         this.link?.send({ type: "turn-request" });
+        if (message.peer === "present") this.announceDiagnostics();
         return;
       case "turn":
         this.iceServers = toServerIceServers(message.iceServers);
@@ -233,6 +236,7 @@ export class HomePeer {
         this.iceServers = STUN_ONLY;
         return;
       case "peer":
+        if (message.state === "joined") this.announceDiagnostics();
         if (message.state === "left") {
           this.carDevice = null;
           this.closePeer();
@@ -255,7 +259,7 @@ export class HomePeer {
       case "signal": {
         const carLog = parseCarLog(message.data);
         if (carLog !== null) {
-          this.recordCarLog(carLog);
+          if (this.deps.diagnostics === true) this.recordCarLog(carLog);
           return;
         }
         const signal = parsePeerSignal(message.data);
@@ -340,6 +344,11 @@ export class HomePeer {
     channel.close();
   }
 
+  // Spec: docs/specs/12-webrtc-transport.md#2.11 — tells the car whether to send its record.
+  private announceDiagnostics(): void {
+    this.link?.send({ type: "signal", data: { diagnostics: this.deps.diagnostics === true } });
+  }
+
   // Spec: docs/specs/12-webrtc-transport.md#2.11 — sanitized by parseCarLog, rate-limited here.
   private recordCarLog(events: readonly CarEvent[]): void {
     const nowMs = Date.now();
@@ -360,6 +369,8 @@ export class HomePeer {
     const route = describeRoute(peer.pc.getSelectedCandidatePair?.());
     if (route) this.deps.log("peer_route", route);
     if (peer.stats !== null) this.timers.clearInterval(peer.stats);
+    peer.stats = null;
+    if (this.deps.diagnostics !== true) return;
     let lastSent = peer.pc.bytesSent?.() ?? 0;
     let lastReceived = peer.pc.bytesReceived?.() ?? 0;
     peer.stats = this.timers.setInterval(() => {

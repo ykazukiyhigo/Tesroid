@@ -21,6 +21,9 @@ x-tesroid-env: &tesroid-env
   # WebRTC path through the signaling Worker (docs/specs/12-webrtc-transport.md#2.1); set by scripts/install-remote.sh.
   SIGNAL_URL: "${SIGNAL_URL:-}"
   SIGNAL_HOME_SECRET: "${SIGNAL_HOME_SECRET:-}"
+  # Diagnostics for the WebRTC path (docs/specs/12-webrtc-transport.md#2.11, #2.12); both off by default.
+  TESROID_WEBRTC_DIAGNOSTICS: "${TESROID_WEBRTC_DIAGNOSTICS:-false}"
+  TESROID_LOG_DIR: "${TESROID_LOG_DIR:-}"
   TINI_KILL_PROCESS_GROUP: "1"
 
 x-tesroid-base: &tesroid-base

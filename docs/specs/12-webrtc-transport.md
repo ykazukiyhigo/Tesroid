@@ -106,6 +106,8 @@
 
 ### 2.11 車の画面の接続経過の記録
 
+- 本節の記録（`car_event`）と §2.2 の `peer_stats` は、環境変数 `TESROID_WEBRTC_DIAGNOSTICS` が真（`true` / `1`）のときだけ行う。既定は偽。`peer_route` は接続ごとに 1 行なので常に記録する。
+- 自宅ピアは、車載ピアの着席を知ったとき（`welcome` で相手が在席、または `peer joined`）に `{"type":"signal","data":{"diagnostics":<真偽>}}` を送る。車の画面は真を受け取るまで出来事を送らず、ためるだけにする（§2.11 の上限で古いものから捨てる）。偽を受け取ったら送らない。
 - 車載ブラウザの WebRTC 経路の様子は自宅から見えないため、車の画面が接続の経過を記録し、自宅へ送る。自宅はそれを `webrtc_lifecycle` の `phase: "car_event"` として記録する。
 - 記録する出来事（`event`）と付ける値:
   - `page_load`: `navigation`（`navigate` / `reload` / `back_forward` / `prerender`）
@@ -304,6 +306,10 @@
   - **Given** `TESROID_LOG_DIR` を指定したサーバー
   - **When** 日付をまたいでログを出す
   - **Then** それぞれの日付のファイルに 1 行 JSON で追記され、14 日より古いファイルは消える。
+- **AC-41 (記録の有効・無効)**:
+  - **Given** `TESROID_WEBRTC_DIAGNOSTICS` が偽の自宅と、真の自宅
+  - **When** 車載ピアが着席し、出来事を送り、接続が 30 秒続く
+  - **Then** 偽の自宅は `diagnostics: false` を送り、車の画面は出来事を送らず、`car_event` と `peer_stats` は記録されない（`peer_route` は記録される）。真の自宅は `diagnostics: true` を送り、車の画面はためた出来事を送り、両方が記録される。
 - **AC-37 (車の出来事の上限)**:
   - **Given** 201 件目の出来事
   - **When** 記録する

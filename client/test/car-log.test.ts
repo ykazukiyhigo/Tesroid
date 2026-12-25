@@ -90,6 +90,8 @@ describe("仕様 12 AC-34 車の画面の出来事の送信", () => {
     expect(socket.carEvents()).toEqual([]);
     expect(session.carLog.size).toBe(3);
     socket.deliver({ type: "welcome", role: "car", peer: "present" });
+    expect(socket.carEvents()).toEqual([]);
+    socket.deliver({ type: "signal", data: { diagnostics: true } });
     expect(socket.carEvents().map((e) => e.event)).toEqual(["page_load", "signal_open", "network"]);
     expect(session.carLog.size).toBe(0);
     session.dispose();
@@ -150,6 +152,7 @@ describe("仕様 12 AC-38 車側の状態と再生の止まりの記録", () => 
     const { session, socket, pc } = startSession();
     socket.open();
     socket.deliver({ type: "welcome", role: "car", peer: "present" });
+    socket.deliver({ type: "signal", data: { diagnostics: true } });
     socket.deliver({ type: "turn-unavailable" });
     pc.connectionState = "connected";
     pc.onconnectionstatechange?.();
@@ -186,6 +189,19 @@ describe("仕様 12 AC-39 シグナリングの応答の遅れの記録", () => 
     expect(late[0]).toMatchObject({ event: "signal_pong_late" });
     expect((late[0] as { sinceMs: number }).sinceMs).toBeGreaterThan(25_000);
     expect(socket.readyState).toBe(1);
+    session.dispose();
+  });
+});
+
+describe("仕様 12 AC-41 記録の有効・無効", () => {
+  it("自宅が diagnostics: false を送ると、車の画面は出来事を送らない", () => {
+    const { session, socket } = startSession();
+    socket.open();
+    socket.deliver({ type: "welcome", role: "car", peer: "present" });
+    socket.deliver({ type: "signal", data: { diagnostics: false } });
+    session.noteCar({ event: "network", online: false });
+    expect(socket.carEvents()).toEqual([]);
+    expect(session.carLog.size).toBeGreaterThan(0);
     session.dispose();
   });
 });

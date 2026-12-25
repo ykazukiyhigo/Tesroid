@@ -59,6 +59,8 @@ export class RtcSession {
   private pongLateNoted = false;
   private carStatsTimer: ReturnType<typeof setInterval> | null = null;
   private lastBytesReceived = 0;
+  // Spec: docs/specs/12-webrtc-transport.md#2.11 — the home decides whether the car sends its record.
+  private diagnosticsEnabled = false;
   private signal: WebSocket | null = null;
   private pc: RTCPeerConnection | null = null;
   private rpcChannel: RTCDataChannel | null = null;
@@ -155,7 +157,12 @@ export class RtcSession {
   }
 
   private flushCarLog(): void {
-    while (this.homePresent && this.signal?.readyState === WebSocket.OPEN && this.carLog.size > 0) {
+    while (
+      this.diagnosticsEnabled &&
+      this.homePresent &&
+      this.signal?.readyState === WebSocket.OPEN &&
+      this.carLog.size > 0
+    ) {
       this.signal.send(JSON.stringify({ type: "signal", data: { carLog: this.carLog.take() } }));
     }
   }
@@ -298,6 +305,12 @@ export class RtcSession {
         else if (!this.homePresent) this.closePeer();
         return;
       case "signal": {
+        const diagnostics = (message.data as { diagnostics?: unknown } | null)?.diagnostics;
+        if (typeof diagnostics === "boolean") {
+          this.diagnosticsEnabled = diagnostics;
+          this.flushCarLog();
+          return;
+        }
         const signal = parsePeerSignal(message.data);
         if (signal) void this.onPeerSignal(signal);
         return;

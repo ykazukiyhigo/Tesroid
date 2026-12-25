@@ -17,13 +17,14 @@ const sink: WsSessionSink = {
   handleWsClose: () => {},
 };
 
-function startPeer() {
+function startPeer(diagnostics = true) {
+  const sent: object[] = [];
   const logs: { phase: string; fields?: Readonly<Record<string, string | number>> }[] = [];
   let handlers: SignalingLinkHandlers | null = null;
   const peer = new HomePeer({
     connect: (h) => {
       handlers = h;
-      return { send: () => {}, ping: () => {}, close: () => {} };
+      return { send: (m: object) => sent.push(m), ping: () => {}, close: () => {} };
     },
     createPeerConnection: () => {
       throw new Error("not used");
@@ -31,6 +32,7 @@ function startPeer() {
     sink,
     rpc: async (request) => ({ id: request.id, status: 404, headers: {}, body: "" }),
     log: (phase, fields) => logs.push({ phase, fields }),
+    diagnostics,
     timers: {
       setTimeout: () => 0,
       clearTimeout: () => {},
@@ -39,7 +41,7 @@ function startPeer() {
     },
   });
   peer.start();
-  return { peer, logs, handlers: handlers as unknown as SignalingLinkHandlers };
+  return { peer, logs, sent, handlers: handlers as unknown as SignalingLinkHandlers };
 }
 
 describe("仕様 12 AC-36 自宅での車の出来事の記録", () => {
@@ -135,5 +137,24 @@ describe("仕様 12 AC-40 構造化ログのファイル保存", () => {
     expect(fs.existsSync(path.join(dir, "tesroid-2026-12-01.jsonl"))).toBe(false);
     expect(fs.existsSync(path.join(dir, "keep-me.txt"))).toBe(true);
     expect(lines).toEqual(["power_transition", "webrtc_lifecycle"]);
+  });
+});
+
+describe("仕様 12 AC-41 記録の有効・無効（自宅）", () => {
+  it("無効なら diagnostics: false を伝え、届いた carLog も記録しない。有効なら true を伝える", () => {
+    const off = startPeer(false);
+    off.handlers.onMessage({ type: "welcome", role: "home", peer: "present" });
+    off.handlers.onMessage({
+      type: "signal",
+      data: { carLog: [{ event: "signal_open", at: "2026-12-25T07:00:00.000Z", seq: 0 }] },
+    });
+    expect(off.sent).toContainEqual({ type: "signal", data: { diagnostics: false } });
+    expect(off.logs.filter((l) => l.phase === "car_event")).toHaveLength(0);
+    off.peer.dispose();
+
+    const on = startPeer(true);
+    on.handlers.onMessage({ type: "peer", state: "joined" });
+    expect(on.sent).toContainEqual({ type: "signal", data: { diagnostics: true } });
+    on.peer.dispose();
   });
 });
