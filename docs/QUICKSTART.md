@@ -8,6 +8,9 @@
 
 ---
 
+> [!NOTE]
+> 映像を Cloudflare Tunnel（CDN）に通さない **WebRTC 経路**（Cloudflare Workers + Realtime TURN）で公開したい場合は、[docs/WEBRTC.md](WEBRTC.md) を参照してください（フォークで試験提供・Linux + Docker 向けインストーラ付き）。このガイドの Tunnel 方式とは別の方法です。
+
 ## 0. 事前に用意するもの
 
 1. **サーバー PC（Linux または Windows PC、`x86_64` 専用）**
@@ -213,3 +216,4 @@ docker compose up -d --remove-orphans
 
 - **ローカルビルド・NAS 運用・PIN ロックアウト解除・VAAPI 診断**: [docs/DEPLOYMENT.md](DEPLOYMENT.md)
 - **その他の公開方法（Caddy / Nginx / DuckDNS / VPS）**: [docs/NETWORK.md](NETWORK.md)
+- [docs/WEBRTC.md](WEBRTC.md): WebRTC 経路での公開ガイド（Cloudflare Workers + Realtime TURN。フォークで試験提供）

@@ -224,6 +224,9 @@ Tesroid は単一の [`docker-compose.yml`](docker-compose.yml) で 3 つのプ�
 | `LIBVA_DRIVER_NAME` | *(自動判定)* | VAAPI ドライバ名（空欄または `auto` で自動判定。手動指定: `iHD` / `i965` / `radeonsi`） |
 | `TUNNEL_TOKEN` | *(空)* | Cloudflare Tunnel コネクタ用トークン（設定時は内蔵 `cloudflared` を自動起動） |
 | `ALLOW_FILE_URL` | `false` | コンテナにマウントしたローカルメディア / HTML プレイヤー向けに `file://` URL を許可するか（`true` / `1` で有効化） |
+| `SIGNAL_URL` / `SIGNAL_HOME_SECRET` | *(空)* | WebRTC 経路のシグナリング接続先と自宅の共有シークレット（[docs/WEBRTC.md](docs/WEBRTC.md) のインストーラが設定。空なら WebRTC 経路は無効） |
+| `TESROID_WEBRTC_DIAGNOSTICS` | `false` | WebRTC 経路の診断記録（車の画面の接続経過・30 秒ごとの回線の状態） |
+| `TESROID_LOG_DIR` | *(空)* | 構造化ログを日ごとのファイルにも保存するディレクトリ（14 日分） |
 
 ---
 
@@ -234,6 +237,7 @@ Tesroid は単一の [`docker-compose.yml`](docker-compose.yml) で 3 つのプ�
 環境に応じた推奨構築手順と設定テンプレートは **[docs/NETWORK.md](docs/NETWORK.md)** を参照してください：
 
 - **Cloudflare Tunnels (推奨・ポート開放不要)**: CGNAT 回線や自宅ルーターのポート開放なしで安全に HTTPS/WSS 公開
+- **Cloudflare Workers + WebRTC（フォークで試験提供）**: 映像を Tunnel（CDN）に通さず、WebRTC と Cloudflare Realtime TURN で届ける方法。車は短い URL を開いて 6 桁コードを管理用スマホで承認するだけ。Linux + Docker 向けインストーラ付き → **[docs/WEBRTC.md](docs/WEBRTC.md)**
 - **Caddy / Nginx リバースプロキシ**: 独自ドメイン + Let's Encrypt 自動証明書取得と低遅延設定（`proxy_buffering off`）
 - **クラウド VM / VPS**: ファイアウォール（UFW）とリバースプロキシの組み合わせ
 
@@ -322,6 +326,7 @@ COMPOSE_PROFILES=vaapi docker compose up -d --remove-orphans
 - **[docs/QUICKSTART.md](docs/QUICKSTART.md)**: かんたん導入ガイド（Cloudflare 登録〜ドメイン購入〜Docker Compose ＋ `TUNNEL_TOKEN` 起動）
 - **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**: 高度なデプロイメント・運用・保守ガイド（ローカルビルド / NAS / ロックアウト解除 / VAAPI 診断）
 - **[docs/NETWORK.md](docs/NETWORK.md)**: 外部公開 & ネットワーク設定詳細ガイド（Cloudflare Tunnel 技術仕様 / Caddy / Nginx / VPS）
+- **[docs/WEBRTC.md](docs/WEBRTC.md)**: WebRTC 経路での公開ガイド（Cloudflare Workers + Realtime TURN、インストーラ、端末登録、費用、既知の問題。フォークで試験提供）
 - **[CONTRIBUTING.md](CONTRIBUTING.md)**: コントリビューション・ブランチ運用 & バージョニングガイド
 - **[docs/OPTIMIZATION_KNOWLEDGE.md](docs/OPTIMIZATION_KNOWLEDGE.md)**: 描画最適化・ヒステリシス制御・CDP ネイティブタッチ技術仕様書
 - **[AGENTS.md](AGENTS.md)**: 開発者・コントリビューター・AI エージェント向け設計ガイド

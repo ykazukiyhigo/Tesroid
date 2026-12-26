@@ -241,6 +241,14 @@ tesroid.your-domain.com.  IN  A  <VPS_GLOBAL_IP>
 
 ---
 
+### パターン D: Cloudflare Workers + WebRTC（フォークで試験提供）
+
+映像を Tunnel の公開ホスト名（CDN）に通さず、WebRTC DataChannel で届ける方法です。接続の待ち合わせ（シグナリング）と端末登録を Cloudflare Workers が受け持ち、映像は Cloudflare Realtime TURN が中継します（条件がそろえば直結）。自宅のポート開放は不要で、車は短い URL を開いて 6 桁コードを管理用スマホで承認するだけです。
+
+- テスラのプレミアムコネクティビティは Symmetric NAT のため、P2P はほぼ成立せず、本線は TURN 中継です。
+- 導入は Linux + Docker 向けのインストーラ `scripts/install-remote.sh` で行います。Windows は未対応です。
+- 手順・費用の目安・既知の問題は **[docs/WEBRTC.md](WEBRTC.md)** を参照してください。
+
 ## 3. VPN (Tailscale 等) についての補足ナレッジ
 
 「Tailscale や WireGuard で完全閉域網にしたい」というご要望をいただくことがありますが、**テスラ車載ブラウザ単体では VPN に接続できません**（テスラ OS 上にアプリをインストールできないため）。
