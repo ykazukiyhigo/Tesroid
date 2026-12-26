@@ -105,7 +105,7 @@
 
 1. **Public Hostname**（または **Published application routes**）の追加画面を開きます。
 2. 以下のように入力して保存します:
-   - **Subdomain**: `tesroid` など任意の文字（例: `https://tesroid.example.stream`）。購入したドメインそのもの（例: `https://example.stream`）で公開したい場合は **空欄** のままにします。
+   - **Subdomain**: `car`、`screen`、`cabin` など任意の文字（例: `https://<任意のサブドメイン>.example.stream`）。サービス名（`tesroid` など）をそのまま使うと、証明書の公開ログから見つけやすくなるため、自分で決めた名前を推奨します。購入したドメインそのもの（例: `https://example.stream`）で公開したい場合は **空欄** のままにします。
    - **Domain**: Step 3 で購入したドメイン（例: `example.stream`）を選択
    - **Service Type**: **`HTTP`**
    - **URL**: **`localhost:8080`**（または `http://localhost:8080`）
@@ -188,7 +188,7 @@ Tesroid は単一の [`docker-compose.yml`](../docker-compose.yml) で全環境�
 ## Step 7: 初回 PIN 設定とテスラ車載ブラウザでの接続
 
 1. Cloudflare Zero Trust の **Tunnels** 一覧で、トンネルのステータスが **「正常（HEALTHY）」** になったことを確認します。
-2. Step 5 で設定した URL（例: `https://example.stream` または `https://tesroid.example.stream`）をブラウザで開きます。
+2. Step 5 で設定した URL（例: `https://example.stream` または `https://<任意のサブドメイン>.example.stream`）をブラウザで開きます。
 3. 初回セットアップ画面（オンボードガイド Step 1 → 初期設定 Step 2）が表示されるので、**半角数字 4〜8 桁の PIN コード（0〜9 の数字のみ）**、タイムゾーン、サーバー負荷プリセット、およびクライアント負荷プロファイル（MCU3 向け標準 / MCU2 向け軽量）を設定します。
 4. テスラ車載ブラウザで同じ URL を開き、PIN を入力して接続します。接続方法として **メインとして接続**（操作権を取得）／ **セカンダリとして接続**（2 台目）／ **後席待機モードで接続** から選べます。車載ディスプレイ単体での利用では「メインとして接続」で問題ありません。
 
