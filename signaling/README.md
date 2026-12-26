@@ -59,7 +59,7 @@ scripts/install-remote.sh --invite      # 管理用スマホの QR コードを�
 scripts/install-remote.sh --keep-login  # 終わったあとも Cloudflare のログインを残す
 ```
 
-1. 車で開く URL のドメインを聞かれる。Cloudflare で管理しているゾーンのサブドメイン（例: `tv.example.com`）を入れる。空欄なら workers.dev を使う。
+1. 車で開く URL のドメインを聞かれる。Cloudflare で管理しているゾーンのサブドメイン（`<任意のサブドメイン>.example.com` の形。サブドメインは自由に決める）を入れる。空欄なら workers.dev を使う。
 2. Cloudflare のログイン用 URL とコードが出るので、スマホなどで 5 分以内に承認する。
 3. TURN キーを作り、Worker をデプロイし、同じ版の Tesroid をビルドして起動する。初回は Chrome の取得で数分かかる。
 4. PIN を 2 回入力する。

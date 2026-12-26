@@ -98,7 +98,7 @@
 - 想定負荷: 1 Worker = 1 家庭。Workers Free プランの範囲で運用できること（WebSocket Hibernation API を使い、待機中の課金時間を発生させない）。
 - シークレット（`PAIRING_TOKEN`, `HOME_SECRET`, `TURN_KEY_ID`, `TURN_KEY_API_TOKEN`）はログ・応答・静的ページに出さない（AGENTS.md §4-9）。
 - デプロイは Cloudflare CLI `cf`（`cloudflare.config.ts`）で行う。
-- 独自ドメインで配りたい場合は、`.env` の `TESROID_WORKER_DOMAIN`（例: `tv.example.com`）を `cloudflare.config.ts` の `domains` に入れ、`cf deploy` で Custom Domain と DNS レコードを作る。workers.dev の URL も残す（`workersDev: true`）。Worker を通るのはシグナリングと画面のファイルだけで、映像は通らない。
+- 独自ドメインで配りたい場合は、`.env` の `TESROID_WORKER_DOMAIN`（例: `<任意のサブドメイン>.example.com`。サブドメインは自由に決める）を `cloudflare.config.ts` の `domains` に入れ、`cf deploy` で Custom Domain と DNS レコードを作る。workers.dev の URL も残す（`workersDev: true`）。Worker を通るのはシグナリングと画面のファイルだけで、映像は通らない。
 - Worker 名は `.env` の `TESROID_WORKER_NAME` から読み、`cloudflare.config.ts` はそれを参照する。初回に決めて固定する（改名は新しい Worker の作成になり、URL が変わる）。推奨形は `tesroid-<英小文字と数字のランダム 6 文字>`。DNS ラベル規則（63 文字以内、英小文字・数字・ハイフン、先頭と末尾にハイフン不可）に合わない名前は拒否する。
 
 ## 4. 判明しているエッジケースとエラー時の振る舞い

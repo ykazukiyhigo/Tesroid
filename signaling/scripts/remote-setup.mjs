@@ -115,7 +115,7 @@ async function cloudflare() {
     // compose always passes the variable (empty when unset), so the terminal answer comes first.
     domain = interactive
       ? ((await ask(
-          "\n車で開く URL のドメイン（例: tv.example.com。Cloudflare で管理しているゾーンのサブドメイン。空欄なら workers.dev）: ",
+          "\n車で開く URL のドメイン（<任意のサブドメイン>.<あなたのドメイン> の形。サブドメインは自由に決める。Cloudflare で管理しているゾーンに限る。空欄なら workers.dev）: ",
         )) ?? "")
       : (process.env.TESROID_WORKER_DOMAIN ?? "");
   }
